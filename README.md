@@ -24,7 +24,7 @@ docker compose up --build        # web http://localhost:3030 · api http://local
 ⏳ Observability (`--profile obs`), scaling workers, and kind/Kustomize instructions.
 
 ## What changed and why
-Each subsection is updated as its milestone lands (see the plan in [`CLAUDE.md`](CLAUDE.md) §10).
+Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HISTORY.md) has the detail of every completed milestone, and [`CLAUDE.md`](CLAUDE.md) §10 has the remaining plan.
 
 ### Simulation correctness & performance
 - **Before:** Body1 ignored gravity, the timestep was stuck at 100, Body2's orbit radius swung 0.98–142 (should be ~60), and a run got quadratically slower with length (5,000 iterations: 1.78 s).
@@ -67,7 +67,7 @@ Each subsection is updated as its milestone lands (see the plan in [`CLAUDE.md`]
 | Time until first data visible in the UI | after the whole run | ⏳ |
 | Known-vulnerable dependencies (`npm audit`, `pip-audit`, `cargo audit`) | 24 npm (2 critical, 14 high) + 3 Python | **0** |
 
-Every number links back to a command in the evidence log ([`CLAUDE.md`](CLAUDE.md) §11).
+Every number links back to a command in [`BUILT_HISTORY.md`](BUILT_HISTORY.md) (completed milestones) or [`CLAUDE.md`](CLAUDE.md) §11 (original-code baseline).
 
 ## What I'd do with more time ⏳
 
