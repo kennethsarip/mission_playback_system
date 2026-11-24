@@ -48,6 +48,49 @@ PR already says.
 
 # Milestones
 
+## M3 — Runs as background jobs
+**Merged:** 2026-11-24 · **PR:** [#14](https://github.com/kennethsarip/sedaro-nano/pull/14)
+
+Each simulation ran inside its HTTP request and was saved as one JSON string in SQLite, and only the latest run could be
+read. Now `POST /runs` queues the run in Postgres and returns `202` in milliseconds. A separate worker process runs it
+and stores one frame row per agent per step, and every run is listed with its status.
+
+### What changed
+- **M3.1 Postgres:** `db` + one-shot `migrate` compose services. The `runs`/`frames`/`sweeps` schema (§7) comes from a
+  hand-written Alembic migration, and a test checks that the models and the migration agree.
+- **M3.2 App factory:** `create_app()` with blueprints in `app/api/`. Strict Pydantic models validate request
+  bodies: agent IDs follow the query grammar, there's no `"1"`→`1.0` coercion, and NaN/Infinity are rejected. Every
+  error is a `Problem` with dotted field paths. Plain SQLAlchemy replaces Flask-SQLAlchemy, because the worker isn't
+  a Flask app.
+- **M3.3 Runs API:** `POST/GET /runs`, `GET /runs/{id}`, `GET /healthz`. The list uses keyset pagination on
+  `(created_at, id)`, so pages never overlap even when the runs of a sweep share a timestamp.
+- **M3.4 Worker:** claims with `FOR UPDATE SKIP LOCKED`, sends a heartbeat every 5 s, and requeues stale (> 30 s) runs,
+  failing them after 3 attempts. Only the owning worker can finish a run. SIGTERM finishes the current run.
+- **M3.5 Legacy:** `/simulation` moved unchanged into `api/legacy.py`, now stored in Postgres.
+
+### Found along the way
+- **A restarted container reused its worker ID** (same hostname, PID 1), so it would have looked like the owner of
+  its dead predecessor's runs. IDs now include a random suffix.
+- **Flask's test client sorts JSON keys** when it serializes `json=`, which hid an ordering bug from a test. Tests
+  that care about key order now send raw JSON.
+- **The 2-workers × 10-runs test can't reliably catch a missing row lock:** the race window is too small. The
+  deterministic guard is a test that holds a row lock and checks that `claim` skips that row. The claim also
+  re-checks `status = 'queued'`, so a lost race returns no row instead of a double claim.
+- **Postgres won't put a `CASE` of strings into an enum column.** The branches are `CAST` to `run_status`.
+- **Body1/Body2 are still hardcoded** in the simulator until M4.3, so other agent IDs fail the run with `KeyError`.
+
+### Evidence
+| Date | Metric | Command | Before | After |
+|---|---|---|---|---|
+| 2026-11-24 | Submit latency | `curl -w '%{time_total}'`: legacy `POST /simulation` (500 it.) vs `POST /runs` (5,000 it.), 3 runs each | 0.18–0.28 s, blocks until done | **0.007–0.018 s** |
+| 2026-11-24 | Runs retrievable | `GET /runs` | latest only | **all, paginated** |
+| 2026-11-24 | 5,000-iteration run, end to end in the worker (store still quadratic until M4.2) | `docker compose logs worker`, started → succeeded | — | 5.8–6.8 s, 10,002 frames |
+| 2026-11-24 | Crash recovery | `docker compose kill worker` mid-run, then `up -d worker` | — | requeued after 30 s, succeeded, `attempts = 2` |
+| 2026-11-24 | Tests (pytest / cargo / vitest) | `make test` | 32 / 9 / 9 | **108 / 9 / 9** |
+| 2026-11-24 | Mutations caught | `python3 scripts/mutate.py <list in PR #14>` | — | **all caught**, plus 2 equivalent mutants (explained in the PR) |
+
+**Re-verify:** `make test-py`. Then `docker compose up --build`, `POST /runs`, and `GET /runs/<id>`.
+
 ## T1 — Test hardening
 **Merged:** 2026-11-24 · **PR:** [#13](https://github.com/kennethsarip/sedaro-nano/pull/13)
 

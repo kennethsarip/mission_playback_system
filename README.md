@@ -21,6 +21,8 @@ containers, and a clustered deployment. ⏳
 cp .env.example .env
 docker compose up --build        # web http://localhost:3030 · api http://localhost:8000
 ```
+This starts Postgres, applies migrations, then the API and one worker. Submit a run with `POST /runs` and follow it
+with `GET /runs/<id>`. Add workers with `docker compose up --scale worker=3`.
 ⏳ Observability (`--profile obs`), scaling workers, and kind/Kustomize instructions.
 
 ## What changed and why
@@ -40,7 +42,15 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
 
 ### Data & background jobs
 - **Before:** each run executed inside the HTTP request and was saved as one JSON string in one SQLite row. Only the latest run could be retrieved.
-- **After:** ⏳
+- **After (so far):**
+  - `POST /runs` validates the scenario, queues it in Postgres and answers `202` in ~10 ms. A separate **worker**
+    process runs it. Every run is listed with its status (`GET /runs`, paginated), not just the latest.
+  - Each step is stored as a row per agent (`frames`), ready to be queried by time range and streamed.
+  - Workers claim runs with `SELECT … FOR UPDATE SKIP LOCKED`, so any number can share the queue without running a
+    run twice. A killed worker's run is detected by its stale heartbeat and finished by another worker. Stopping a
+    worker lets it finish its current run first.
+  - Every request error comes back as JSON naming the bad field, e.g. `scenario.agents.Moon.mass`.
+  - ⏳ Live streaming of frames as they're computed (M4).
 - **Why it matters:** runs survive restarts, scale across workers, and can be queried by time range.
 
 ### Platform: CI, observability, security, deployment
@@ -74,8 +84,9 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
 | Simulation build (query parsing) | ~0.09 s warm, 20 subprocess spawns for 2 bodies (one per query) | ⏳ |
 | Earth–Moon separation over 17 orbits (a stable ellipse is 61–67) | 0.98 – 142 | **61.07 – 66.59** |
 | Max energy error over 17 orbits | 8.7 % | **0.00087 %** |
+| Time to submit a run (API response) | 0.18–0.28 s for 500 iterations, blocking until done | **0.007–0.018 s** for 5,000 (queued for a worker) |
 | Time until first data visible in the UI | after the whole run | ⏳ |
-| Automated tests, each proven to fail when its behavior breaks | 4 pytest + 1 cargo (doctests) | **50** (32 pytest, 9 cargo, 9 vitest) |
+| Automated tests, each proven to fail when its behavior breaks | 4 pytest + 1 cargo (doctests) | **126** (108 pytest, 9 cargo, 9 vitest) |
 | Known-vulnerable dependencies (`npm audit`, `pip-audit`, `cargo audit`) | 24 npm (2 critical, 14 high) + 3 Python | **0** |
 
 Every number links back to a command in [`BUILT_HISTORY.md`](BUILT_HISTORY.md) (completed milestones) or [`CLAUDE.md`](CLAUDE.md) §11 (original-code baseline).

@@ -70,7 +70,7 @@ the playback clock lets users control time · tracing and profiles *prove* the s
 | Parser | Grammar regex `[a-zA-z0-9]` (`A-z` also matches `` [\]^_` ``) | `queries/src/grammar.lalrpop` | ✅ M2.6 |
 | Perf | `QRangeStore.__getitem__` scans every record | 500 / 2000 / 5000 iterations: 0.03 / 0.31 / **1.78 s** (quadratic) | M4.2 |
 | Perf | `parse_query` spawns one subprocess per query | 20 spawns for 2 bodies (~0.09 s warm), grows with agent count | M6.3 |
-| Backend | Whole run runs inside the request; saved as one JSON string in one SQLite row; only the latest run is retrievable | `app/app.py` | M3, M4 |
+| Backend | Whole run runs inside the request; saved as one JSON string in one SQLite row; only the latest run is retrievable | `app/app.py` | ✅ M3 (frames streamed in M4) |
 | Platform | No CI, no lint, no tests beyond doctests (which run on import); `flask run --debug` as root | `app/Dockerfile`, `app/store.py` | CI/lint/tests ✅ M1 · containers M6 |
 | Security | 24 known-vulnerable npm packages (2 critical, 14 high) + 3 advisories in `flask-cors` 5.0.1 | §11 | ✅ M1.6 (now 0) |
 | Frontend | Body1/Body2 hardcoded (~200 duplicated lines); results only after completion; no loading/error states | `web/src/*.tsx` | M5 (dead `agentId == "time"` check ✅ removed in M1) |
@@ -101,15 +101,19 @@ prototype pollution in lodash; CORS handling flaws in flask-cors.*
 
 ```
 app/                    Python backend
-  app.py                Flask app + routes        → M3 restructures into create_app() + app/api/
+  app.py                create_app(): Flask factory, CORS, error handlers, blueprints
+  api/                  health.py · runs.py · legacy.py (/simulation until M9.2) · schemas.py (Pydantic) · errors.py (Problem)
+  db/                   engine/session factory · models.py (runs, frames, sweeps, legacy_simulations)
+  migrations/           Alembic (alembic.ini in app/); DATABASE_URL from env
+  worker.py             `python -m worker`: claims queued runs (SKIP LOCKED), heartbeat, reclaim, runs the sim
   simulator.py          Sim runtime (build graph, run state managers, write store)
   modsim.py             Physics state managers, agent definitions, default data
   store.py              QRangeStore (range → value store)
   test.py               Manual smoke script (superseded by app/tests/)
   query_tutorial.md     Upstream tutorial for the query language
-  tests/                pytest suite (conftest gives a Flask client on a throwaway DB)
+  tests/                pytest suite (conftest: throwaway Postgres DB per session, emptied per test; Flask client)
   pyproject.toml        ruff + pytest config · requirements-dev.txt: pytest, ruff, pip-audit
-  (planned) api/ db/ migrations/ worker.py presets.py stats.py telemetry.py
+  (planned) presets.py stats.py telemetry.py
 queries/                Rust query parser: LALRPOP grammar → JSON AST on stdout
 web/src/                React app. config.ts holds API_URL from VITE_API_URL
   (planned) api/ hooks/ components/ pages/
@@ -157,6 +161,8 @@ sweeps  id uuid PK · base_scenario jsonb · param_path text · values jsonb · 
 ```
 - State machine `queued → running → succeeded | failed | cancelled`. Only the claiming worker transitions a run.
 - A worker whose `heartbeat_at` goes stale has its run reclaimed or failed.
+- `seq` is run-wide (0, 1, 2… across all agents). The initial state is a point frame per agent with
+  `t_start = t_end = t0`; every later frame covers the step `[t_start, t_end)` and holds the state at `t_end`.
 - Frames are inserted in batches of `FRAME_BATCH_SIZE` (100), then `NOTIFY run_<id>, '<last seq>'`.
   `seq` is the SSE event id.
 
@@ -229,13 +235,12 @@ then sends `done`. Clients dedupe by `seq`.
 ## 10. Build plan
 
 Completed milestones are moved out of this section into [`BUILT_HISTORY.md`](BUILT_HISTORY.md) when they merge
-(M0–M2 and T1 so far). What remains is below. Each milestone ends with something that works end-to-end, is built on
+(M0–M3 and T1 so far). What remains is below. Each milestone ends with something that works end-to-end, is built on
 branch `m<N>-<slug>`, and merges to `main` via a PR with green CI. Status: ☐ todo · ◐ in progress · ✅ done.
 
 | # | Milestone | Working result at the end | Depends on | Status |
 |---|---|---|---|---|
-| M3 | Runs as background jobs | `POST /runs` returns instantly; a worker runs the sim; runs live in Postgres | — | ◐ |
-| M4 | Live data path | `curl -N /runs/{id}/stream` shows frames arriving as they're computed, for N agents | M3 | ☐ |
+| M4 | Live data path | `curl -N /runs/{id}/stream` shows frames arriving as they're computed, for N agents | — | ☐ |
 | M5 | Live playback UI | **Headline feature works in the browser** | M4 | ☐ |
 | M6 | Prove performance & harden | Traces in Jaeger, before/after profiles, faster build, production-mode hardened containers | M4 | ☐ |
 | M7 | History, compare, sweeps | Browse past runs, overlay two, run a parameter sweep | M5 | ☐ |
@@ -253,31 +258,9 @@ stable interface.
 M4 can't overlap with anything: it's where the sim and the jobs are joined, and it freezes the API that M5–M7 build on.
 
 **Cut order if behind:** M8.2 kind → M7.5 sweep UI → M7.4 compare → M7.1 stats → M4.6 cancel.
-**Never cut:** M3, M4.1–M4.5, M5, M6.1–M6.2.
+**Never cut:** M4.1–M4.5, M5, M6.1–M6.2.
 
 ---
-
-### M3 — Runs as background jobs
-**In plain terms:** today the browser's request waits while the whole simulation runs inside the web server, and the
-result is saved as one giant text blob. M3 adds a real database and a separate *worker* process. The API just records
-"please run this" and answers immediately, and the worker picks the job up and runs it. This is how production systems
-keep the API responsive and scale out by adding workers.
-**Before → after:** `POST /simulation` blocks until done → `POST /runs` returns `202` in milliseconds · one SQLite row
-→ Postgres tables `runs` + `frames` · only the latest run retrievable → every run listed with its status.
-**Files:** `docker-compose.yml` (new `db` + `worker` services), `app/requirements.txt`, `app/app.py` → `create_app()`,
-new `app/api/`, `app/db/`, `app/migrations/`, `app/worker.py`, `app/tests/test_api*.py`, `app/tests/test_jobs*.py`,
-`.github/workflows/ci.yml` (Postgres service for tests).
-
-| ID | What we'll do, concretely | Done when | Status |
-|---|---|---|---|
-| M3.1 | **Add Postgres.** A `db` service (`postgres:16-alpine`) in compose with a healthcheck (`pg_isready`) and a named volume. SQLAlchemy models for `runs`, `frames` and `sweeps` (§7), plus an `attempts` counter on runs for retries. An Alembic migration creates them. The app connects via `DATABASE_URL` | `alembic upgrade head` creates the tables on an empty DB | ✅ |
-| M3.2 | **Restructure the Flask app.** `app.py` becomes a `create_app()` factory that registers blueprints from `app/api/` (`runs.py`, `health.py`, `legacy.py`). Request bodies are validated by Pydantic models in `app/api/schemas.py`: agent IDs match the grammar, mass > 0, 1–32 agents, iterations 1–20000. Errors return the `Problem` JSON shape with field paths | Posting a bad scenario returns 422 naming the bad field | ✅ |
-| M3.3 | **Runs endpoints.** `POST /runs` inserts `status=queued` and returns 202 + `Location`. `GET /runs` lists newest first, paginated by an opaque cursor. `GET /runs/{id}` returns one run. `GET /healthz` checks the DB | Tests against a real Postgres (CI gets a Postgres service) | ✅ |
-| M3.4 | **The worker.** `python -m worker` runs as its own compose service. It loops: claim the oldest queued run with `UPDATE … WHERE id = (SELECT … FOR UPDATE SKIP LOCKED LIMIT 1)` so two workers can never take the same run. Then it marks it `running`, updates a heartbeat every 5 s, runs the simulator, writes the frames in bulk, and marks it `succeeded`, or `failed` with the error. A run whose heartbeat is > 30 s old (worker crashed) is put back in the queue, and fails after 3 attempts. Ctrl-C / SIGTERM finishes the current run cleanly | A test starts 2 workers on 10 runs: each runs exactly once. A killed worker's run is reclaimed | ✅ |
-| M3.5 | **Keep the old UI working.** Legacy `GET/POST /simulation` move into `api/legacy.py` unchanged (now stored in Postgres) | The M1 smoke tests still pass | ✅ |
-
-**You verify:** `curl -X POST localhost:8000/runs -d '{…}'` returns instantly with an id, then `GET /runs/<id>` shows
-`queued → running → succeeded`. `docker compose logs worker` shows it picking the run up.
 
 ### M4 — Live data path
 **In plain terms:** M3 stores results only after a run finishes. M4 makes them flow out *while* the run computes.
