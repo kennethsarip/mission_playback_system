@@ -46,7 +46,7 @@ const SimulateForm: React.FC = () => {
 
   const handleChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target;
-    let newValue: FormValue = value === '' ? '' : parseFloat(value);
+    const newValue: FormValue = value === '' ? '' : parseFloat(value);
     setFormData((prev) => _.set({ ...prev }, name, newValue));
   }, []);
 
@@ -69,7 +69,7 @@ const SimulateForm: React.FC = () => {
         console.error('Error:', error);
       }
     },
-    [formData]
+    [formData, navigate]
   );
 
   return (

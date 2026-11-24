@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import viteReact from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 import viteSvgr from 'vite-plugin-svgr';
@@ -10,5 +11,9 @@ export default defineConfig({
   server: {
     host: true,
     port: 3030,
+  },
+  test: {
+    environment: 'jsdom',
+    setupFiles: ['./src/test-setup.ts'],
   },
 });
