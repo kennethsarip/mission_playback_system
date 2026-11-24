@@ -50,12 +50,9 @@ const App = () => {
           line: { width: 2 },
         });
 
-        data.forEach(([t0, t1, frame]) => {
-          for (let [agentId, val] of Object.entries(frame)) {
-              if (agentId == "time" || agentId == "timeStep") {
-                continue;
-              }
-              let {position, velocity} = val;
+        data.forEach(([, , frame]) => {
+          for (const [agentId, val] of Object.entries(frame)) {
+              const {position, velocity} = val;
               updatedPositionData[agentId] = updatedPositionData[agentId] || baseData();
               updatedPositionData[agentId].x.push(position.x);
               updatedPositionData[agentId].y.push(position.y);
@@ -102,11 +99,11 @@ const App = () => {
             style={{ width: '45%', height: '100%', margin: '5px' }}
             data={positionData}
             layout={{
-              title: 'Position',
+              title: { text: 'Position' },
               scene: {
-                xaxis: { title: 'X' },
-                yaxis: { title: 'Y' },
-                zaxis: { title: 'Z' },
+                xaxis: { title: { text: 'X' } },
+                yaxis: { title: { text: 'Y' } },
+                zaxis: { title: { text: 'Z' } },
               },
               autosize: true,
               dragmode: 'turntable',
@@ -120,11 +117,11 @@ const App = () => {
             style={{ width: '45%', height: '100%', margin: '5px' }}
             data={velocityData}
             layout={{
-              title: 'Velocity',
+              title: { text: 'Velocity' },
               scene: {
-                xaxis: { title: 'X' },
-                yaxis: { title: 'Y' },
-                zaxis: { title: 'Z' },
+                xaxis: { title: { text: 'X' } },
+                yaxis: { title: { text: 'Y' } },
+                zaxis: { title: { text: 'Z' } },
               },
               autosize: true,
               dragmode: 'turntable',

@@ -24,7 +24,7 @@ docker compose up --build        # web http://localhost:3030 · api http://local
 ⏳ Observability (`--profile obs`), scaling workers, and kind/Kustomize instructions.
 
 ## What changed and why
-Each subsection is updated as its milestone lands (see the plan in [`CLAUDE.md`](CLAUDE.md) §10).
+Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HISTORY.md) has the detail of every completed milestone, and [`CLAUDE.md`](CLAUDE.md) §10 has the remaining plan.
 
 ### Simulation correctness & performance
 - **Before:** Body1 ignored gravity, the timestep was stuck at 100, Body2's orbit radius swung 0.98–142 (should be ~60), and a run got quadratically slower with length (5,000 iterations: 1.78 s).
@@ -37,8 +37,11 @@ Each subsection is updated as its milestone lands (see the plan in [`CLAUDE.md`]
 - **Why it matters:** runs survive restarts, scale across workers, and can be queried by time range.
 
 ### Platform: CI, observability, security, deployment
-- **Before:** no CI, no tests beyond doctests, a debug server running as root, and only two timing log lines.
-- **After:** ⏳
+- **Before:** no CI, no tests beyond doctests, a debug server running as root, only two timing log lines, and 28 known-vulnerable dependencies (24 npm, 3 Python, 1 Rust warning).
+- **After (so far):**
+  - Every push and PR runs lint, tests, a dependency audit and a Docker build in GitHub Actions. `make check` runs the same checks locally.
+  - Dependencies are at **0 known vulnerabilities**. That took major upgrades (Vite 7, React Router 7, Plotly 4), plus a fix for chart titles that Plotly 3+ would otherwise have silently dropped.
+  - Dependabot keeps all five ecosystems current. ⏳ Tracing, hardened containers, clustering.
 - **Why it matters:** this is the production-MR quality bar, and performance claims are backed by traces and profiles.
 
 ### Frontend: scenario builder & live playback
@@ -62,9 +65,9 @@ Each subsection is updated as its milestone lands (see the plan in [`CLAUDE.md`]
 | Simulation build (query parsing) | 0.195 s, one subprocess per query | ⏳ |
 | Body2 orbital radius (should be ≈60) | 0.98 – 142 | ⏳ |
 | Time until first data visible in the UI | after the whole run | ⏳ |
-| Known-vulnerable dependencies (`npm audit`, `pip-audit`) | 24 npm (2 critical, 14 high) + 3 Python | ⏳ |
+| Known-vulnerable dependencies (`npm audit`, `pip-audit`, `cargo audit`) | 24 npm (2 critical, 14 high) + 3 Python | **0** |
 
-Every number links back to a command in the evidence log ([`CLAUDE.md`](CLAUDE.md) §11).
+Every number links back to a command in [`BUILT_HISTORY.md`](BUILT_HISTORY.md) (completed milestones) or [`CLAUDE.md`](CLAUDE.md) §11 (original-code baseline).
 
 ## What I'd do with more time ⏳
 

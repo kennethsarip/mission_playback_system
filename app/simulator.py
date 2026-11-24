@@ -1,20 +1,28 @@
 # SIMULATOR
 
+import json
+import subprocess
 from functools import reduce
 from operator import __or__
-import subprocess
-import json
 
 from modsim import agents
 from store import QRangeStore
 
+
 def parse_query(query):
     # NOTE: The query parser is invoked via a subprocess call to the Rust binary
-    popen = subprocess.Popen('../queries/target/release/sedaro-nano-queries', stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    popen = subprocess.Popen(
+        "../queries/target/release/sedaro-nano-queries",
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
     (stdout, stderr) = popen.communicate(query)
     if popen.returncode:
         raise Exception(f"Parsing query failed: {stderr}")
     return json.loads(stdout)
+
 
 class Simulator:
     """
@@ -45,7 +53,7 @@ class Simulator:
         self.init = init
         self.times = {agentId: state["time"] for agentId, state in init.items()}
         self.sim_graph = {}
-        for (agentId, sms) in agents.items():
+        for agentId, sms in agents.items():
             agent = []
             for sm in sms:
                 consumed = parse_query(sm["consumed"])["content"]
@@ -59,7 +67,7 @@ class Simulator:
             data = self.store[t]
         except IndexError:
             data = []
-        return reduce(__or__, data, {}) # combine all data into one dictionary
+        return reduce(__or__, data, {})  # combine all data into one dictionary
 
     def step(self, agentId, universe):
         """Run an Agent for a single step."""
@@ -69,11 +77,15 @@ class Simulator:
             sms.append((agentId, sm))
         while sms:
             next_sms = []
-            for (agentId, sm) in sms:
+            for agentId, sm in sms:
                 if self.run_sm(agentId, sm, universe, state) is None:
                     next_sms.append((agentId, sm))
             if len(sms) == len(next_sms):
-                raise Exception(f"No progress made while evaluating statemanagers for agent {agentId}. Remaining statemanagers: {[sm["func"].__name__ for (agentId, sm) in sms]}")
+                remaining = [sm["func"].__name__ for (agentId, sm) in sms]
+                raise Exception(
+                    f"No progress made while evaluating statemanagers for agent {agentId}. "
+                    f"Remaining statemanagers: {remaining}"
+                )
             sms = next_sms
         return state
 
@@ -152,7 +164,7 @@ class Simulator:
                     self.put(agentId, baseQuery, universe, newState, base)
                 base[query["content"]["field"]] = data
             case "Tuple":
-                raise Exception(f"Tuple production not yet implemented")
+                raise Exception("Tuple production not yet implemented")
 
     def simulate(self, iterations: int = 500):
         """Simulate the universe for a given number of iterations."""

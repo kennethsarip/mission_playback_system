@@ -1,7 +1,8 @@
 # CLAUDE.md — Sedaro Nano build guide
 
-The single source of truth for building this project: what we're building, how it fits together, the full
-milestone plan with live status, and the rules. `README.md` is the reviewer-facing summary. There are no other docs.
+The single source of truth for building this project: what we're building, how it fits together, the remaining
+milestone plan with live status, and the rules. `README.md` is the reviewer-facing summary. `BUILT_HISTORY.md` records
+each completed milestone. There are no other docs.
 
 **Every session:** read §1–§3 → find the current milestone in §10 (first one not ✅) → run the §6 checks before
 changing code → after each task, update its Status in §10 (and §11 / README when relevant) **in the same commit**.
@@ -70,8 +71,8 @@ the playback clock lets users control time · tracing and profiles *prove* the s
 | Perf | `QRangeStore.__getitem__` scans every record | 500 / 2000 / 5000 iterations: 0.03 / 0.31 / **1.78 s** (quadratic) | M4.2 |
 | Perf | `parse_query` spawns one subprocess per query | Build 0.195 s for 10 queries, grows with agent count | M6.3 |
 | Backend | Whole run runs inside the request; saved as one JSON string in one SQLite row; only the latest run is retrievable | `app/app.py` | M3, M4 |
-| Platform | No CI, no lint, no tests beyond doctests (which run on import); `flask run --debug` as root | `app/Dockerfile`, `app/store.py` | M1, M6 |
-| Security | 24 known-vulnerable npm packages (2 critical, 14 high) + 3 advisories in `flask-cors` 5.0.1 | §11 | M1.6 |
+| Platform | No CI, no lint, no tests beyond doctests (which run on import); `flask run --debug` as root | `app/Dockerfile`, `app/store.py` | CI/lint/tests ✅ M1 · containers M6 |
+| Security | 24 known-vulnerable npm packages (2 critical, 14 high) + 3 advisories in `flask-cors` 5.0.1 | §11 | ✅ M1.6 (now 0) |
 | Frontend | Body1/Body2 hardcoded (~200 duplicated lines); results only after completion; no loading/error states; dead `agentId == "time"` check | `web/src/*.tsx` | M5 |
 
 *A "vulnerability" is a publicly disclosed security flaw (CVE/advisory) in a specific version of a third-party
@@ -106,12 +107,17 @@ app/                    Python backend
   store.py              QRangeStore (range → value store)
   test.py               Manual smoke script (superseded by app/tests/)
   query_tutorial.md     Upstream tutorial for the query language
-  (planned) api/ db/ jobs/ migrations/ tests/ worker.py telemetry.py pyproject.toml
+  tests/                pytest suite (conftest gives a Flask client on a throwaway DB)
+  pyproject.toml        ruff + pytest config · requirements-dev.txt: pytest, ruff, pip-audit
+  (planned) api/ db/ migrations/ worker.py presets.py stats.py telemetry.py
 queries/                Rust query parser: LALRPOP grammar → JSON AST on stdout
 web/src/                React app. config.ts holds API_URL from VITE_API_URL
   (planned) api/ hooks/ components/ pages/
 scripts/worktree.sh     Creates a worktree for a parallel step (§12)
-(planned) .github/workflows/  infra/k8s/  Makefile
+Makefile                lint / test / audit / check / fmt / up (§6)
+.github/                ci.yml (Rust, Python, web, audit, Docker jobs) · dependabot.yml
+BUILT_HISTORY.md        Completed milestones: what was built, findings, evidence
+(planned) infra/k8s/  files/perf/
 ```
 
 ## 6. Commands
@@ -121,7 +127,9 @@ cp .env.example .env && docker compose up --build            # web http://localh
 cd queries && cargo build --release && cargo test            # build the parser before running the sim locally
 cd app && uv run --python 3.12 --with numpy python test.py   # run from app/ (parser path is ../queries/…)
 cd web && npm install && npx tsc --noEmit
-make check                                                   # (after M1.1) everything CI runs
+make check                                                   # lint + test + audit: every CI job except the Docker build
+make fmt                                                     # auto-format Python and Rust
+make up                                                      # docker compose up, recreating the node_modules volume
 ```
 Don't claim a command passes unless you ran it. Mark commands that don't exist yet as *planned*.
 
@@ -209,125 +217,183 @@ then sends `done`. Clients dedupe by `seq`.
 
 ## 10. Build plan
 
-Built **sequentially, one milestone at a time**, on branch `m<N>-<slug>`. Each milestone merges to `main` (after CI
-is green from M1 on) before the next starts. ⑂ = may run in parallel with the milestone next to it, in a separate
-worktree (§12), because the two touch different files. Status: ☐ todo · ◐ in progress · ✅ done.
+Completed milestones are moved out of this section into [`BUILT_HISTORY.md`](BUILT_HISTORY.md) when they merge
+(M0, M1 so far). What remains is below. Each milestone ends with something that works end-to-end, is built on
+branch `m<N>-<slug>`, and merges to `main` via a PR with green CI. Status: ☐ todo · ◐ in progress · ✅ done.
 
-| # | Milestone | Working result at the end | Status |
+| # | Milestone | Working result at the end | Depends on | Status |
+|---|---|---|---|---|
+| M2 | Correct physics | Stable, deterministic orbits, proven by tests | — | ☐ |
+| M3 | Runs as background jobs | `POST /runs` returns instantly; a worker runs the sim; runs live in Postgres | — | ☐ |
+| M4 | Live data path | `curl -N /runs/{id}/stream` shows frames arriving as they're computed, for N agents | M2, M3 | ☐ |
+| M5 | Live playback UI | **Headline feature works in the browser** | M4 | ☐ |
+| M6 | Prove performance & harden | Traces in Jaeger, before/after profiles, faster build, production-mode hardened containers | M4 | ☐ |
+| M7 | History, compare, sweeps | Browse past runs, overlay two, run a parameter sweep | M5 | ☐ |
+| M8 | Scale | Multiple workers benchmarked; kind cluster survives killed pods *(first to cut)* | M6 | ☐ |
+| M9 | Ship | Polish, a11y, legacy removed, README write-up, video, zip | all | ☐ |
+
+**What can run in parallel** (two worktrees, §12): only pairs that touch **disjoint files** and meet at a
+stable interface.
+
+| Pair | Why it's safe | Meeting point | Merge first |
 |---|---|---|---|
-| M0 | Foundation | Env-driven ports/CORS/API URL, this plan, README skeleton | ✅ |
-| M1 | Safety net | Every push runs lint + tests + audits. 0 high/critical vulnerabilities | ☐ |
-| M2 | Correct physics | Stable, deterministic orbits, proven by tests | ☐ |
-| M3 | Runs as background jobs | `POST /runs` returns instantly; a worker runs the sim; runs live in Postgres | ☐ |
-| M4 | Live data path | `curl -N /runs/{id}/stream` shows frames arriving as they're computed, for N agents | ☐ |
-| M5 | Live playback UI | **Headline feature works in the browser** | ☐ |
-| M6 ⑂ M5 | Prove performance | Traces in Jaeger, before/after profiles, faster build, production-mode hardened containers | ☐ |
-| M7 | History, compare, sweeps | Browse past runs, overlay two, run a parameter sweep | ☐ |
-| M8 ⑂ M7 | Scale | Multiple workers benchmarked; kind cluster survives killed pods *(first to cut)* | ☐ |
-| M9 | Ship | Polish, a11y, legacy removed, README write-up, video, zip | ☐ |
+| **M2 ∥ M3** | M2 edits the sim (`modsim.py`, `simulator.py`, `store.py`, `queries/`). M3 edits the API/DB (`app.py`, `api/`, `db/`, `worker.py`, compose, `requirements.txt`) | The worker calls `Simulator(store, init).simulate()`, which M2 doesn't change | M2 |
+| **M5 ∥ M6** | M5 is `web/**` only. M6 is telemetry, Dockerfiles, compose, and the parser call in `simulator.py` | The API contract (§8), which M4 froze | M5 |
+| **M7 ∥ M8** | M7 is sweeps/stats + new pages. M8 is `infra/**` + benchmark scripts | Sweeps API (M7.2) feeds M8's benchmark, so M8.1 runs last | M7 |
 
-**Cut order if behind:** M8.2 kind → M7.5 sweep UI → M7.4 compare → M7.1/M7.3 stats → M4.6 cancel.
-**Never cut:** M1, M2.1–M2.3, M3, M4.1–M4.5, M5, M6.1–M6.2.
+M4 can't overlap with anything: it's where the sim and the jobs are joined, and it freezes the API that M5–M7 build on.
 
-### M1 — Safety net
-*Why first:* every later milestone is checked automatically, and the vulnerabilities are cheap to fix now.
-| ID | Task | Acceptance criteria | Status |
-|---|---|---|---|
-| M1.1 | `Makefile`: `lint`, `test`, `check`, `up`, `down` | `make check` runs exactly what CI runs | ☐ |
-| M1.2 | Lint/format config: ruff (`app/pyproject.toml`, py3.12, line 100), `cargo fmt`/`clippy -D warnings`, eslint + typescript-eslint (`web/`). Existing code formatted in a separate `style:` commit | `make lint` clean | ☐ |
-| M1.3 | Test scaffolding: pytest in `app/tests/` (doctests for `store.py` run via pytest, and `doctest.testmod()` no longer runs on import), vitest + Testing Library in `web/`, a smoke test of the current `/simulation` endpoint | `make test` green | ☐ |
-| M1.4 | GitHub Actions `ci.yml`: parallel `python`, `rust` (cached), `web` (lint/test/build), `docker` (compose build). Runs on PRs + main. Cancels superseded runs | Green on a PR. Wall time in §11 | ☐ |
-| M1.5 | Audit job (`pip-audit`, `npm audit --audit-level=high`, `cargo audit`) + `.github/dependabot.yml` | Fails on high/critical | ☐ |
-| M1.6 | Fix the vulnerabilities: `npm audit fix` (non-breaking), `flask-cors ~=6.0`, re-check the app still works | 0 high/critical. Before/after in §11 | ☐ |
-**You verify:** open the PR on GitHub and see every CI job green. Run `make check` locally.
+**Cut order if behind:** M8.2 kind → M7.5 sweep UI → M7.4 compare → M7.1 stats → M4.6 cancel.
+**Never cut:** M2.1–M2.3, M3, M4.1–M4.5, M5, M6.1–M6.2.
+
+---
 
 ### M2 — Correct physics
-*Why:* live playback of wrong physics is worse than no playback. Every later number depends on this.
-| ID | Task | Acceptance criteria | Status |
+**In plain terms:** today the simulation *runs* but the answer is wrong. One planet ignores the other's gravity, the
+clock jumps 100 time units per step (about 29 steps per orbit), so the orbit flings itself apart. M2 makes the
+numbers physically right and repeatable, and proves it with tests.
+**Before → after:** orbit radius swings 0.98–142 → stays within ±2 % of 60 · Body1 drifts in a straight line →
+both bodies orbit their shared centre of mass · two identical runs may differ → byte-identical.
+**Files:** `app/modsim.py`, `app/simulator.py`, `app/store.py`, `queries/src/grammar.lalrpop`, `app/tests/test_sim*.py`,
+`web/src/SimulateForm.tsx` (default mass only).
+
+| ID | What we'll do, concretely | Done when | Status |
 |---|---|---|---|
-| M2.1 | Bind Body1's velocity to `propagate_velocity` (per the tutorial) | Both bodies accelerate. Total momentum drift < 1e-9 relative | ☐ |
-| M2.2 | Adaptive timestep `dt = η·min(|r_ij|/|v_ij|)` clamped to `[dt_min, dt_max]`. The initial dt is honoured | No dt = 100 on the default scenario. Steps per orbit recorded in §11 | ☐ |
-| M2.3 | Velocity Verlet (kick-drift-kick) within the existing state-manager/query structure | Body2 radius within ±2 % over 10 orbits. Relative energy drift < 1e-3 | ☐ |
-| M2.4 | `modsim.DEFAULT_SCENARIO`: the single source of defaults (Body2 mass 0.0123). The form and API use it | One definition in the codebase | ☐ |
-| M2.5 | Replace `t - 0.001` with "latest completed frame per agent at or before t" | A seeded run is byte-identical across 3 executions | ☐ |
-| M2.6 | Grammar regex `[a-zA-Z0-9]` | Rust test: `agent!(Body_1)` is rejected | ☐ |
-**You verify:** `make test` shows the physics tests passing. §11 shows the orbit radius before and after.
+| M2.1 | **Turn on Body1's gravity.** In `modsim.agents["Body1"]`, swap the velocity state manager's `identity` for `propagate_velocity` and give it the same inputs Body2 has (`prev!(timeStep)`, `prev!(position)`, `prev!(velocity)`, `agent!(Body2).position`, `agent!(Body2).mass`), exactly as `query_tutorial.md` describes | Test: both bodies accelerate, and total momentum `m₁v₁ + m₂v₂` drifts < 1e-9 relative | ☐ |
+| M2.2 | **Make the timestep adapt.** `timestep_manager` stops returning 100. It reads the other body's position and velocity and returns `dt = η · distance / relative speed` (η ≈ 0.01), clamped between a min and max. Close and fast → small steps. Far and slow → big steps. The starting `0.01` from the request is used for the first step | No step of 100 on the default scenario. Steps per orbit recorded in §11 | ☐ |
+| M2.3 | **Use a stable integrator.** Make the update a proper *leapfrog / Velocity Verlet* step: half-kick velocity, drift position, recompute acceleration, half-kick again. This is the standard choice for orbits because energy doesn't drift. It stays inside the existing state-manager structure (no engine rewrite). We'll measure the simpler symplectic-Euler fix against it, and keep the simpler one if it already meets the criteria | Body2's radius stays within ±2 % over 10 orbits. Relative energy drift < 1e-3 | ☐ |
+| M2.4 | **One set of defaults.** `modsim.DEFAULT_SCENARIO` becomes the only definition of the default bodies, with Body2 mass 0.0123 (the real Moon/Earth ratio). The form's hardcoded copy is fixed to match. It disappears in M5.2, when the form loads presets from the API | Masses match everywhere | ☐ |
+| M2.5 | **Remove the magic `t - 0.001`.** The simulator reads "every agent's latest committed state at or before t" explicitly. The epsilon breaks as soon as adaptive steps get smaller than 0.001, which M2.2 makes possible. Also remove any unseeded randomness | A determinism test runs the same scenario 3× and gets byte-identical output | ☐ |
+| M2.6 | **Fix the grammar typo.** `[a-zA-z0-9]` → `[a-zA-Z0-9]`. `A-z` also matches `` [ \ ] ^ _ ` ``, so `agent!(Body_1)` parses today when it shouldn't | Rust test rejects `agent!(Body_1)` | ☐ |
+
+**You verify:** `make test` shows the physics tests passing. §11 shows the orbit radius and energy drift before vs after.
 
 ### M3 — Runs as background jobs
-*Why:* gets simulations out of the HTTP request so the API stays responsive and work can scale across workers.
-| ID | Task | Acceptance criteria | Status |
+**In plain terms:** today the browser's request waits while the whole simulation runs inside the web server, and the
+result is saved as one giant text blob. M3 adds a real database and a separate *worker* process. The API just records
+"please run this" and answers immediately, and the worker picks the job up and runs it. This is how production systems
+keep the API responsive and scale out by adding workers.
+**Before → after:** `POST /simulation` blocks until done → `POST /runs` returns `202` in milliseconds · one SQLite row
+→ Postgres tables `runs` + `frames` · only the latest run retrievable → every run listed with its status.
+**Files:** `docker-compose.yml` (new `db` + `worker` services), `app/requirements.txt`, `app/app.py` → `create_app()`,
+new `app/api/`, `app/db/`, `app/migrations/`, `app/worker.py`, `app/tests/test_api*.py`, `app/tests/test_jobs*.py`,
+`.github/workflows/ci.yml` (Postgres service for tests).
+
+| ID | What we'll do, concretely | Done when | Status |
 |---|---|---|---|
-| M3.1 | Postgres in compose (host port `${PG_PORT:-5432}`, healthcheck). SQLAlchemy models (§7). Alembic initial migration. `DATABASE_URL` | `alembic upgrade head` on an empty DB | ☐ |
-| M3.2 | `create_app()` factory with blueprints in `app/api/`. `app:app` still importable. Pydantic request/response models. `Problem` errors | Invalid scenario → 422 with field paths | ☐ |
-| M3.3 | `GET /healthz`, `POST /runs` (202), `GET /runs` (cursor pagination), `GET /runs/{id}` | API tests against real Postgres | ☐ |
-| M3.4 | `worker.py` as a compose service: claim with `SKIP LOCKED`, heartbeat, stale reclaim, graceful SIGTERM, terminal status | Concurrency test: 2 workers never claim the same run | ☐ |
-| M3.5 | Legacy `/simulation` still works for the current UI | Smoke test from M1.3 still green | ☐ |
-**You verify:** `curl -X POST /runs …` returns 202 immediately. `GET /runs/{id}` goes `queued → running → succeeded`.
+| M3.1 | **Add Postgres.** A `db` service (`postgres:16-alpine`) in compose with a healthcheck (`pg_isready`) and a named volume. SQLAlchemy models for `runs`, `frames` and `sweeps` (§7), plus an `attempts` counter on runs for retries. An Alembic migration creates them. The app connects via `DATABASE_URL` | `alembic upgrade head` creates the tables on an empty DB | ☐ |
+| M3.2 | **Restructure the Flask app.** `app.py` becomes a `create_app()` factory that registers blueprints from `app/api/` (`runs.py`, `health.py`, `legacy.py`). Request bodies are validated by Pydantic models in `app/api/schemas.py`: agent IDs match the grammar, mass > 0, 1–32 agents, iterations 1–20000. Errors return the `Problem` JSON shape with field paths | Posting a bad scenario returns 422 naming the bad field | ☐ |
+| M3.3 | **Runs endpoints.** `POST /runs` inserts `status=queued` and returns 202 + `Location`. `GET /runs` lists newest first, paginated by an opaque cursor. `GET /runs/{id}` returns one run. `GET /healthz` checks the DB | Tests against a real Postgres (CI gets a Postgres service) | ☐ |
+| M3.4 | **The worker.** `python -m worker` runs as its own compose service. It loops: claim the oldest queued run with `UPDATE … WHERE id = (SELECT … FOR UPDATE SKIP LOCKED LIMIT 1)` so two workers can never take the same run. Then it marks it `running`, updates a heartbeat every 5 s, runs the simulator, writes the frames in bulk, and marks it `succeeded`, or `failed` with the error. A run whose heartbeat is > 30 s old (worker crashed) is put back in the queue, and fails after 3 attempts. Ctrl-C / SIGTERM finishes the current run cleanly | A test starts 2 workers on 10 runs: each runs exactly once. A killed worker's run is reclaimed | ☐ |
+| M3.5 | **Keep the old UI working.** Legacy `GET/POST /simulation` move into `api/legacy.py` unchanged (now stored in Postgres) | The M1 smoke tests still pass | ☐ |
+
+**You verify:** `curl -X POST localhost:8000/runs -d '{…}'` returns instantly with an id, then `GET /runs/<id>` shows
+`queued → running → succeeded`. `docker compose logs worker` shows it picking the run up.
 
 ### M4 — Live data path
-*Why:* turns a finished blob into a stream that can be watched, queried and resumed. This is the core of the headline feature.
-| ID | Task | Acceptance criteria | Status |
+**In plain terms:** M3 stores results only after a run finishes. M4 makes them flow out *while* the run computes.
+The simulator hands each step to the worker as it's produced, the worker saves steps in batches and announces
+"new data", and a streaming endpoint pushes those steps to any listener. M4 also makes the simulator fast enough and
+general enough (any number of bodies) to be worth watching.
+**Before → after:** results only after completion → frames visible within ~100 steps of being computed · 5000
+iterations 1.78 s, slowing quadratically → ≥ 10× faster, growing linearly · 2 hardcoded bodies → 1–32 from a template.
+**Files:** `app/simulator.py`, `app/store.py`, `app/modsim.py`, `app/worker.py`, `app/api/runs.py`, `app/api/stream.py`,
+`app/presets.py`, `app/Dockerfile` (gunicorn), tests.
+
+| ID | What we'll do, concretely | Done when | Status |
 |---|---|---|---|
-| M4.1 | `Simulator.simulate(iterations, on_frame=callback)`, called once per committed frame, in order | Order and count tested | ☐ |
-| M4.2 | Indexed `QRangeStore` (sorted + bisect, or per-agent series). Same interface, doctests kept. "Before" profile captured first (§11) | 5000 iterations ≥ 10× faster. 2000 → 5000 ≤ 3× time | ☐ |
-| M4.3 | N agents: generate each agent's state managers from a body template. Gravity sums over all others | 3-body figure-8 runs. Energy test passes for N = 3 and 8 | ☐ |
-| M4.4 | Worker writes frames in batches + `NOTIFY` via `on_frame`. `GET /runs/{id}/frames` (range, stride, pagination) | Run never fully held in memory. Index used (EXPLAIN) | ☐ |
-| M4.5 | `GET /runs/{id}/stream` SSE: replay after `Last-Event-ID`, then LISTEN tail (poll fallback), keepalive, `done`/`error`. API under gunicorn `gthread` | Reconnect test: no gaps, no duplicates | ☐ |
-| M4.6 | `GET /presets` (Earth–Moon, 3-body figure-8, inner solar system) + `POST /runs/{id}/cancel` | Matches §8. Cancel stops within one batch | ☐ |
-**You verify:** `curl -N localhost:8000/runs/<id>/stream` prints frames continuously while the run is in progress.
+| M4.1 | **A hook for each step.** `Simulator.simulate(iterations, on_frame=callback)` calls `callback(t_start, t_end, state)` once per committed step, in order. Nothing else changes for existing callers | Test checks call order and count | ☐ |
+| M4.2 | **Fix the slow store.** `QRangeStore` keeps records sorted by start time. A lookup binary-searches to the last record starting ≤ t and scans back only as far as a record could still cover t, instead of scanning everything. Same interface, same doctests. The "before" timing is recorded first | 5000 iterations ≥ 10× faster, and 2000 → 5000 iterations takes ≤ 3× longer (linear, not quadratic) | ☐ |
+| M4.3 | **Any number of bodies.** Replace the two hand-written agent definitions with `body_state_managers(agent_id, others)`, which generates each body's state managers and queries (`agent!(X).position` for every other body X). `propagate_velocity` sums gravity from all of them | A 3-body figure-8 runs and keeps its shape. Energy test passes for 3 and 8 bodies | ☐ |
+| M4.4 | **Save steps as they happen.** The worker's `on_frame` buffers steps and every 100 does one `INSERT` of the batch plus `NOTIFY run_<id>` in the same transaction. Each frame gets a run-wide sequence number `seq`. `GET /runs/{id}/frames?from_t&to_t&agent&stride` returns a time range, thinned by `stride` for long runs, paginated | A 5000-step run never sits fully in worker memory. EXPLAIN shows the `(run_id, t_start)` index used | ☐ |
+| M4.5 | **Stream to listeners (SSE).** `GET /runs/{id}/stream` first replays stored frames after the client's `Last-Event-ID`, then `LISTEN`s for new-frame notifications and pushes each batch as an SSE event (`id: <seq>`). It sends `: keepalive` every 15 s and a final `done`/`error`. A disconnected client reconnects and resumes exactly where it left off. The API moves to gunicorn with threaded workers, since each open stream holds a thread | A test disconnects mid-run, reconnects with `Last-Event-ID`, and sees no gaps or duplicates | ☐ |
+| M4.6 | **Presets + cancel.** `GET /presets` serves ready-made scenarios: Earth–Moon (`DEFAULT_SCENARIO`), the 3-body figure-8 (published initial conditions), and a small inner solar system. `POST /runs/{id}/cancel` sets a flag the worker checks between batches | Presets match §8. A cancelled run stops within one batch with status `cancelled` | ☐ |
+
+**You verify:** start a long run, then `curl -N localhost:8000/runs/<id>/stream` and watch frames scroll by live.
+Ctrl-C and re-run with `-H 'Last-Event-ID: <n>'`: it continues from frame n.
 
 ### M5 — Live playback UI (the headline)
-*Why:* the user-visible payoff. Everything before this exists to make it work.
-| ID | Task | Acceptance criteria | Status |
-|---|---|---|---|
-| M5.1 | `web/src/api/`: typed client mirroring §8, `Problem` errors. No `fetch` anywhere else | Types match §8 | ☐ |
-| M5.2 | N-agent scenario builder: add/remove/rename agents, Vec3 inputs, mass, iterations, seed, load a preset. Replaces the hardcoded form | 1..32 agents. 422s shown inline. Keyboard-only usable | ☐ |
-| M5.3 | `useRunStream(runId)`: `EventSource`, dedupe by `seq`, per-agent buffers kept in refs (not React state), reconnect | Survives an API restart mid-run without gaps | ☐ |
-| M5.4 | `usePlaybackClock`: requestAnimationFrame cursor, play/pause, 0.25×–8×, scrub, follow-live. Fetches `/frames` beyond the buffer | One clock drives every chart | ☐ |
-| M5.5 | Playback page `/runs/:id`: 3D trajectories with a moving head marker, time-series panels, `aria-live` status | Smooth at 8 agents × 5000 steps (downsample with `stride`) | ☐ |
-**You verify:** in the browser, submit a 3-body run and watch it draw live. Pause, scrub back, change speed.
+**In plain terms:** the browser side of M4. Pick or build a scenario with any number of bodies, press Run, and land on
+a page where the orbits draw themselves as the data arrives. Controls work like a video player: pause, drag the
+timeline back, play at 0.25×–8×, or "follow live".
+**Before → after:** fixed 2-body form + static plot after completion → N-body builder + live, controllable playback.
+**Files:** `web/src/**` only. New `api/` (client + types), `hooks/`, `pages/`, `components/`. `App.tsx` and
+`SimulateForm.tsx` are replaced.
 
-### M6 ⑂ M5 — Prove performance & harden
-*Why:* measured evidence for the write-up, plus production-grade containers. Files are disjoint from M5
-(M5 = `web/**`; M6 = `app/telemetry.py`, `simulator.py` parse code, Dockerfiles, compose).
-| ID | Task | Acceptance criteria | Status |
+| ID | What we'll do, concretely | Done when | Status |
 |---|---|---|---|
-| M6.1 | `app/telemetry.py`: OTel SDK, Flask + SQLAlchemy instrumentation, OTLP from env. Jaeger via `docker compose --profile obs` | Request trace shows DB spans | ☐ |
-| M6.2 | Custom spans `sim.build`, `sim.step[batch]`, `db.frames.insert`. Worker joins the request trace via `runs.traceparent` | One trace covers POST → worker → frames | ☐ |
-| M6.3 | Query parsing: parse each unique query once, in one batched subprocess call, cached. `QUERY_PARSER_BIN` env | Build time independent of agent count (§11) | ☐ |
-| M6.4 | `make profile`: fixed scenario + `py-spy` flamegraph. Before (upstream `e221a6f`) and after for M4.2 + M6.3 | §11 rows + screenshots for the README | ☐ |
-| M6.5 | Production containers: gunicorn, no `--debug`, healthchecks, `depends_on: service_healthy`. Non-root `USER`, slim multi-stage images, `.dockerignore` excludes `.env` | `id -u` ≠ 0 everywhere. Image sizes in §11 | ☐ |
-**You verify:** open Jaeger (`localhost:16686`), find one run's trace end to end, and compare the flamegraphs.
+| M5.1 | **Typed API client.** `web/src/api/types.ts` mirrors §8 exactly, and `client.ts` wraps every endpoint and turns errors into a typed `Problem`. Components never call `fetch` directly | Types match §8. Client unit-tested against mocked responses | ☐ |
+| M5.2 | **Scenario builder** (`/`). A list of agents you can add, remove and rename (name checked live against the same rule as the server). Position/velocity x-y-z and mass inputs. Iterations and seed. A preset picker that fills the form from `/presets`. Submit → `POST /runs` → navigate to `/runs/<id>`. Server 422 errors appear next to the right field | 1–32 agents. Fully keyboard-usable | ☐ |
+| M5.3 | **`useRunStream(runId)` hook.** Opens an `EventSource`, ignores frames it has already seen (by `seq`), and appends to per-agent buffers held in refs, so thousands of frames don't trigger thousands of React re-renders. It exposes status and a cheap "data version" counter. The browser auto-reconnects with `Last-Event-ID` | Restarting the API mid-run causes no gap or duplicate | ☐ |
+| M5.4 | **`usePlaybackClock` hook.** One shared clock (current sim time, playing, speed, follow-live) advanced by `requestAnimationFrame`. Every chart reads the same cursor. Scrubbing to a time not yet buffered fetches that range from `/frames` | Pausing and scrubbing move all charts together | ☐ |
+| M5.5 | **Playback page** (`/runs/:id`). A 3D trajectory plot (each body's path up to the cursor plus a dot at its current position), small time-series panels (distance, speed), the controls, and a status line announced to screen readers (`aria-live`). Long runs are thinned with `stride` | Stays smooth with 8 bodies × 5000 steps | ☐ |
+
+**You verify:** in the browser pick the figure-8 preset, press Run, watch it draw live, pause, drag back, set 4×.
+
+### M6 — Prove performance & harden
+**In plain terms:** two things a production team would ask for. First, *evidence*: tracing shows where time goes
+in a single run, across API → database → worker → simulator, and flamegraphs compare before vs after the speedups.
+Second, *production-grade containers*: no debug server, not running as root, small images.
+**Before → after:** two log lines → a full trace per run in Jaeger · "it's faster" → measured before/after with
+flamegraphs · debug server as root in ~1 GB images → gunicorn as a non-root user in slim images.
+**Files:** `app/telemetry.py`, `app/requirements.txt`, `app/simulator.py` (parser call only), `queries/src/main.rs`,
+`app/Dockerfile`, `web/Dockerfile`, `docker-compose.yml` (+ a dev override), `Makefile`, `files/perf/`.
+
+| ID | What we'll do, concretely | Done when | Status |
+|---|---|---|---|
+| M6.1 | **Tracing setup.** `app/telemetry.py` configures OpenTelemetry: automatic spans for every Flask request and SQL query, exported to Jaeger. Jaeger runs only when asked (`docker compose --profile obs up`), so the default stack stays light | Jaeger shows a request with its SQL spans | ☐ |
+| M6.2 | **One trace per run, end to end.** The API saves the trace id on the run row (`traceparent`). The worker continues that trace and adds spans `sim.build`, `sim.step` (per batch) and `db.frames.insert` | A single trace shows POST → queue wait → simulation → inserts | ☐ |
+| M6.3 | **Faster simulator start-up.** Today every query spawns the Rust binary separately (10 spawns for 2 bodies, ~90 for 8). The binary gains a batch mode (JSON array of queries in → JSON array of results out), and Python sends all unique queries in one call and caches them. Binary path via `QUERY_PARSER_BIN` | Build time stays flat as the body count grows (§11) | ☐ |
+| M6.4 | **Flamegraphs, before and after.** `make profile` runs a fixed scenario under `py-spy` and saves an SVG flamegraph to `files/perf/`. It's run on the original code (commit `e221a6f`, in a temporary worktree) and on the current code | §11 rows + images ready for the README | ☐ |
+| M6.5 | **Production containers.** API under gunicorn (no `--debug`), worker separate, healthchecks with `depends_on: service_healthy`. Images are multi-stage: Rust compiled in a builder, shipped on `python:3.12-slim` without compilers. A non-root `USER`. The web image serves a static build via unprivileged nginx. Hot-reload dev mode moves to a compose override (`make dev`) | `id -u` ≠ 0 in every container. Image sizes before/after in §11 | ☐ |
+
+**You verify:** `docker compose --profile obs up`, run something, open Jaeger at `localhost:16686`, and click
+through one run's trace. Open the two flamegraphs side by side.
 
 ### M7 — History, compare, sweeps
-*Why:* turns one-off runs into analysis, a step toward Sedaro's studies.
-| ID | Task | Acceptance criteria | Status |
-|---|---|---|---|
-| M7.1 | `run_stats(frames)` → `{energy_drift_rel, closest_approach}`, a pure function. The worker stores it on completion | Tested on an analytic 2-body case | ☐ |
-| M7.2 | `POST /sweeps` (N runs in one transaction), `GET /sweeps/{id}` | Bad `param_path` → 422. All runs created or none | ☐ |
-| M7.3 | Run history page `/runs` with status, agents, stats | Empty, loading and error states | ☐ |
-| M7.4 | Compare two runs on a shared clock | They stay in sync | ☐ |
-| M7.5 | Sweep UI: pick a parameter + values → small multiples + a summary metric chart | Uses stats | ☐ |
-**You verify:** run a 5-value sweep, open the history, compare two runs.
+**In plain terms:** turns single runs into analysis. A history page lists past runs with a quality score. You can
+put two runs side by side on one clock, or launch a *sweep*: the same scenario run several times with one parameter
+varied (e.g. the Moon's starting speed), with the results compared. This is a small step toward Sedaro's
+"studies".
+**Files:** `app/stats.py`, `app/worker.py`, `app/api/sweeps.py`, `web/src/pages/` (history, compare, sweep).
 
-### M8 ⑂ M7 — Scale *(first to cut)*
-*Files are disjoint from M7 (M8 = `infra/**`, compose, scripts).*
-| ID | Task | Acceptance criteria | Status |
+| ID | What we'll do, concretely | Done when | Status |
 |---|---|---|---|
-| M8.1 | `docker compose up --scale worker=4`: benchmark a 20-run sweep vs 1 worker | §11 row | ☐ |
-| M8.2 | `infra/k8s/` Kustomize: api ×2 (readiness `/healthz`), worker ×N, Postgres StatefulSet + PVC, Jaeger. `scripts/kind-up.sh` | Kill an api pod: UI stays up. Kill a worker mid-run: run is reclaimed | ☐ |
-**You verify:** run `scripts/kind-up.sh`, then kill pods with `kubectl delete pod` and watch runs finish.
+| M7.1 | **Run quality stats.** A pure function computes energy drift (total energy at start vs end, a numerical-accuracy score) and the closest approach between any two bodies. The worker accumulates it while streaming, so it never reloads the run, and stores it on the run | Tested against a 2-body case with a known answer | ☐ |
+| M7.2 | **Sweeps API.** `POST /sweeps` takes a base scenario, a parameter path such as `agents.Moon.velocity.y`, and 2–20 values, and creates one run per value in a single transaction (all or nothing). `GET /sweeps/{id}` returns them | An unknown parameter path → 422, and no runs are created | ☐ |
+| M7.3 | **History page** (`/runs`). A paginated table: status, bodies, created, iterations, energy drift, link to playback | Empty, loading and error states all handled | ☐ |
+| M7.4 | **Compare** (`/compare?a=…&b=…`). Two streams driven by one playback clock, trajectories overlaid in different styles | The two runs stay in sync while scrubbing | ☐ |
+| M7.5 | **Sweep UI.** Pick a parameter from the scenario's fields, enter values (or a start/stop/count helper), launch, then see small trajectory thumbnails per value plus a chart of a stat vs the parameter | Works on a 5-value sweep | ☐ |
+
+**You verify:** sweep the Moon's starting speed over 5 values, open the history, compare the two extremes.
+
+### M8 — Scale *(first to cut)*
+**In plain terms:** shows the worker design really scales and survives failures. First, a benchmark: the same
+20-run sweep with 1 worker vs 4. Second, the whole system on a local Kubernetes cluster (kind), where we kill
+pieces on purpose and show runs still finish.
+**Files:** `infra/k8s/**`, `scripts/kind-up.sh`, `scripts/bench_sweep.sh`.
+
+| ID | What we'll do, concretely | Done when | Status |
+|---|---|---|---|
+| M8.1 | **Worker scaling benchmark.** `scripts/bench_sweep.sh` submits a 20-run sweep and times it until all finish, with `docker compose up --scale worker=1` vs `=4`. Workers are separate processes, so Python's GIL doesn't limit them | §11 row with both times | ☐ |
+| M8.2 | **Kubernetes on kind.** Kustomize manifests: API ×2 behind a Service (ready only when `/healthz` passes), worker ×N, Postgres as a StatefulSet with a volume, Jaeger, config in ConfigMap/Secret. `scripts/kind-up.sh` creates the cluster, loads the images and applies everything | Deleting an API pod doesn't break the UI. Deleting a worker mid-run → another worker finishes the run | ☐ |
+
+**You verify:** `scripts/kind-up.sh`, start a run, `kubectl delete pod <worker>`, and watch the run still succeed.
 
 ### M9 — Ship
-| ID | Task | Acceptance criteria | Status |
+**In plain terms:** finish and package. Make it look good, remove the old code paths, write the final README, record
+the video, and produce the zip.
+
+| ID | What we'll do, concretely | Done when | Status |
 |---|---|---|---|
-| M9.1 | Visual polish, responsive layout, axe accessibility pass | No axe violations on main views | ☐ |
-| M9.2 | Remove legacy `/simulation` and its UI | No references left | ☐ |
-| M9.3 | README: final what/why/results/decisions/future work/AI usage. Clean run-from-scratch test | A fresh clone works with one command | ☐ |
-| M9.4 | Video script + recording. `make dist` builds the submission zip without ignored files | Zip < limits, no `node_modules`/`target` | ☐ |
+| M9.1 | **Polish + accessibility.** Consistent layout and spacing, responsive down to laptop widths, an automated axe accessibility check in the test suite | No axe violations on the main pages | ☐ |
+| M9.2 | **Remove legacy.** Delete `GET/POST /simulation`, its table (new migration), the old UI components and their tests | No references remain. CI green | ☐ |
+| M9.3 | **Final README.** What/why/results/decisions/what next/AI usage, with the evidence numbers and screenshots. Then a fresh-clone test: clone into a temp folder, `cp .env.example .env && make up`, run a scenario | A fresh clone works with one command | ☐ |
+| M9.4 | **Video + zip.** A ~5-minute script (problem → demo → architecture → evidence → trade-offs), recorded. `make dist` builds the zip from `git archive`, which excludes ignored files automatically | Zip has no `node_modules`/`target`/`__pycache__` | ☐ |
 
 ## 11. Evidence log
-Every number claimed in the README must appear here with its command. Append rows; never edit old ones.
+Every number claimed in the README must appear here (or in `BUILT_HISTORY.md` for merged milestones) with its command.
+Append rows; never edit old ones. The rows below are the original code's baseline, used as "before" numbers.
 
 | Date | Commit | Metric | Command | Value |
 |---|---|---|---|---|
@@ -336,17 +402,21 @@ Every number claimed in the README must appear here with its command. Append row
 | 2026-11-24 | `e221a6f` | step sizes / Body2 orbit radius min–max / Body1 drift | same, inspect `store.store` | {100.0} / 0.98–142.0 / y 0 → −74.85 |
 | 2026-11-24 | `e221a6f` | npm vulnerabilities | `cd web && npm audit` | 24 (2 critical, 14 high, 6 moderate, 2 low) |
 | 2026-11-24 | `e221a6f` | Python vulnerabilities | `cd app && uvx --python 3.12 pip-audit -r requirements.txt` | 3 (flask-cors 5.0.1 → 6.0.0) |
-| 2026-11-24 | `025101c` | stack smoke test | `docker compose up`; `POST /simulation` | 200 in 0.11 s, 1001 frames |
 
 ## 12. Working process
 
 - **Sequential by default.** One milestone at a time, on branch `m<N>-<slug>` off `main`. Commit per task. At the end:
   push, open a PR on `origin`, wait for CI green (M1+), merge to `main`, then start the next milestone from `main`.
-- **Parallel only at ⑂.** For M5 ∥ M6 and M7 ∥ M8, create a second worktree with `scripts/worktree.sh <slot 1-4> <branch>`
-  (it sets unique ports and a compose project name in that worktree's `.env`). Open it in its own VS Code window and
-  run `claude` there. Each side edits only the files listed for its milestone. Merge the earlier-numbered one first.
+- **Parallel only for the pairs in §10's parallel table** (M2 ∥ M3, M5 ∥ M6, M7 ∥ M8), and only when the developer
+  chooses to. Create a second worktree with `scripts/worktree.sh <slot 1-4> <branch>` (it sets unique ports and a
+  compose project name in that worktree's `.env`). Open it in its own VS Code window and run `claude` there. Each side
+  edits only the files listed for its milestone. Merge the earlier-numbered one first, then rebase the other.
 - **After each task (same commit):** set its Status in §10, add any numbers to §11, and update the README section for
-  that area when reviewers would notice the change. At milestone end, set the milestone's row in the §10 table to ✅.
+  that area when reviewers would notice the change.
+- **When a milestone merges (every time, same PR):** move its §10 section to the top of `BUILT_HISTORY.md` and expand
+  it: what was built, what was found along the way, commits, the PR link, and how to re-verify. Move its evidence rows
+  out of §11 into that entry. Delete its row from the §10 table. Update the README's results and "What changed"
+  sections. Only then merge.
 - **Decisions:** a non-obvious choice gets one line in the PR description, and in §4 if it changes the stack.
 - **Stop at each milestone boundary.** Summarize what was built, how to verify it, and what's next. Wait for the
   developer's go-ahead before starting the next milestone.
@@ -363,19 +433,47 @@ Every number claimed in the README must appear here with its command. Append row
   components stay ≤ ~200 lines · accessible by default (labels, keyboard, `aria-live`).
 - **Rust:** `cargo fmt`, `clippy -D warnings`, a test for every grammar change.
 - **Git:** `origin` = private `kennethsarip/sedaro-nano`. `upstream` = `sedaro/recruiting`, whose push URL is disabled.
+  `gh` defaults to `kennethsarip/sedaro-nano` (`gh repo set-default`); still pass `--repo kennethsarip/sedaro-nano` on
+  `gh pr …` commands, because with two remotes `gh` can otherwise target Sedaro's repo.
 
 ## 14. Do NOT
 
-- Push to or PR `sedaro/recruiting`, make the repo public, or commit `.env` or secrets.
-- Start the next milestone without the developer's go-ahead, or skip updating §10/§11/README.
-- Add markdown files. Docs live in this file and README only.
-- Rewrite the sim engine or replace the query language. Extend and fix it.
-- Store a run as one blob, load a whole run into API memory, or poll from the browser on a timer.
-- Add FastAPI, Celery/Redis, WebSockets, PyO3 or a frontend state library.
-- Hardcode hosts, ports or `container_name`. Ship `--debug` or root containers (after M6.5).
-- Introduce nondeterminism (unseeded random, wall-clock time in sim logic).
-- Polish visuals before live playback works end-to-end (M5).
-- Claim a command or test passes without running it. Report failures verbatim.
+**Project-specific**
+- DO NOT push to or PR `sedaro/recruiting`, or make the repo public.
+- DO NOT commit `.env`, secrets, credentials or tokens.
+- DO NOT start the next milestone without the developer's go-ahead.
+- DO NOT finish a task without updating §10 Status, §11 Evidence and the README where relevant.
+- DO NOT merge a milestone without moving it to BUILT_HISTORY.md (§12).
+- DO NOT add markdown files. Docs live in this file, README and BUILT_HISTORY.md only.
+- DO NOT rewrite the sim engine or replace the query language. Extend and fix them.
+- DO NOT store a run as one blob, load a whole run into API memory, or poll from the browser on a timer.
+- DO NOT add FastAPI, Celery/Redis, WebSockets, PyO3 or a frontend state library.
+- DO NOT hardcode hosts, ports or `container_name`.
+- DO NOT ship `--debug` or root containers (after M6.5).
+- DO NOT introduce nondeterminism (unseeded random, wall-clock time in sim logic).
+- DO NOT polish visuals before live playback works end-to-end (M5).
+- DO NOT claim a command or test passes without running it.
+- DO NOT paraphrase, soften or hide failures. Report them verbatim.
+
+**General engineering**
+- DO NOT commit directly to `main`, force-push shared branches, or rewrite published history.
+- DO NOT merge with failing CI, or skip/disable/weaken a test or lint rule to make it pass.
+- DO NOT mix unrelated changes in one commit or PR (refactors, formatting and features stay separate).
+- DO NOT leave dead code, commented-out code, debug prints or stray TODOs without an owner and a reason.
+- DO NOT swallow exceptions (bare `except:`, empty `catch`). Handle them, or let them propagate with context.
+- DO NOT trust input across a boundary (HTTP, env, files, subprocess output). Validate it.
+- DO NOT build SQL, shell commands or HTML by string concatenation with untrusted values. Parameterize and escape.
+- DO NOT log secrets, tokens or full request bodies with personal data.
+- DO NOT add a dependency without checking its maintenance, licence and audit status, and pinning it in a lockfile.
+- DO NOT optimise without a measurement before and after.
+- DO NOT duplicate logic or constants. Give each a single source of truth.
+- DO NOT write functions that both compute and perform I/O when they can be split. Keep the core pure and testable.
+- DO NOT use `any`, untyped public functions, or mutable global state in new code.
+- DO NOT write tests that depend on test order, the network, the wall clock or shared mutable state.
+- DO NOT change a public API or DB schema without updating the contract (§8), a migration and the callers together.
+- DO NOT edit an applied migration. Add a new one.
+- DO NOT leave resources open (DB connections, files, subprocesses). Use context managers or `finally`.
+- DO NOT block a request thread on long-running work. Hand it to the worker.
 
 ## 15. Definition of done (per task)
 Builds in Docker · `make check` green (from M1) · tests for new behavior · §10 Status and §11 Evidence updated ·
