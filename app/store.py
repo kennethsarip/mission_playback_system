@@ -52,6 +52,29 @@ class QRangeStore:
             raise IndexError("Not found.")
         return ret
 
+    def before(self, key):
+        """Values in effect immediately before `key`: ranges with low < key <= high.
+
+        This is the exact limit of `store[key - ε]` as ε → 0, without picking an ε. A range that
+        ends at `key` is included and one that starts at `key` is not, which is how the simulator
+        reads every agent's last committed state at time `key`, however small the timesteps get.
+
+        >>> store = QRangeStore()
+        >>> store[0, 1] = 'first'
+        >>> store[1, 1.0000001] = 'tiny step'
+        >>> store.before(1)
+        ['first']
+        >>> store.before(1.0000001)
+        ['tiny step']
+        >>> store.before(0)
+        Traceback (most recent call last):
+        IndexError: Not found.
+        """
+        ret = [v for (low, high, v) in self.store if low < key <= high]
+        if not ret:
+            raise IndexError("Not found.")
+        return ret
+
     def __len__(self):
         return len(self.store)
 

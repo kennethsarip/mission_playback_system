@@ -63,8 +63,9 @@ class Simulator:
             self.sim_graph[agentId] = agent
 
     def read(self, t):
+        """Every agent's last committed state at time `t` (ranges ending at `t`), merged."""
         try:
-            data = self.store[t]
+            data = self.store.before(t)
         except IndexError:
             data = []
         return reduce(__or__, data, {})  # combine all data into one dictionary
@@ -171,7 +172,7 @@ class Simulator:
         for _ in range(iterations):
             for agentId in self.init:
                 t = self.times[agentId]
-                universe = self.read(t - 0.001)
+                universe = self.read(t)
                 if set(universe) == set(self.init):
                     newState = self.step(agentId, universe)
                     self.store[t, newState[agentId]["time"]] = newState
