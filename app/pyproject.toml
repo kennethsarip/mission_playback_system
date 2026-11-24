@@ -1,0 +1,11 @@
+# Tooling config for the Python backend. Runtime deps stay in requirements.txt (used by the Dockerfile).
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "store.py"]
+addopts = "--doctest-modules -q"

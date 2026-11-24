@@ -1,16 +1,18 @@
 # HTTP SERVER
 
 import json
+import logging
 import os
+from datetime import datetime
 
-from flask import Flask, request
+from flask import Flask, Response, request
 from flask_cors import CORS
 from flask_sqlalchemy import SQLAlchemy
-from simulator import Simulator
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from simulator import Simulator
 from store import QRangeStore
-import logging
-from datetime import datetime
+
 
 class Base(DeclarativeBase):
     pass
@@ -19,11 +21,13 @@ class Base(DeclarativeBase):
 ############################## Application Configuration ##############################
 
 app = Flask(__name__)
-CORS_ORIGINS = [o.strip() for o in os.environ.get("CORS_ORIGINS", "http://localhost:3030").split(",")]
+CORS_ORIGINS = [
+    o.strip() for o in os.environ.get("CORS_ORIGINS", "http://localhost:3030").split(",")
+]
 CORS(app, origins=CORS_ORIGINS)
 
 db = SQLAlchemy(model_class=Base)
-app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///database.db"
+app.config["SQLALCHEMY_DATABASE_URI"] = os.environ.get("DATABASE_URL", "sqlite:///database.db")
 db.init_app(app)
 
 logging.basicConfig(level=logging.INFO)
@@ -52,7 +56,8 @@ def health():
 def get_data():
     # Get most recent simulation from database
     simulation: Simulation = Simulation.query.order_by(Simulation.id.desc()).first()
-    return simulation.data if simulation else []
+    # Stored as a JSON string; serve it with a JSON content type so clients can parse it.
+    return Response(simulation.data, mimetype="application/json") if simulation else []
 
 
 @app.post("/simulation")

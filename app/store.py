@@ -40,20 +40,21 @@ class QRangeStore:
     def __setitem__(self, rng, value):
         try:
             (low, high) = rng
-        except (TypeError, ValueError):
-            raise IndexError("Invalid Range: must provide a low and high value.")
+        except (TypeError, ValueError) as err:
+            raise IndexError("Invalid Range: must provide a low and high value.") from err
         if not low < high:
             raise IndexError("Invalid Range.")
         self.store.append((low, high, value))
 
     def __getitem__(self, key):
-        ret = [v for (l, h, v) in self.store if l <= key < h]
+        ret = [v for (low, high, v) in self.store if low <= key < high]
         if not ret:
             raise IndexError("Not found.")
         return ret
-    
+
     def __len__(self):
         return len(self.store)
 
 
-doctest.testmod()
+if __name__ == "__main__":
+    doctest.testmod()
