@@ -175,6 +175,8 @@ type Run = RunSummary & { scenario: Scenario; error: string|null;
   stats: { energy_drift_rel: number; closest_approach: { agents: [string, string]; distance: number; t: number } } | null };
 type Frame = { seq: number; agent_id: string; t_start: number; t_end: number; state: AgentInit & { time: number; timeStep: number } };
 type Problem = { error: string; detail?: unknown };                              // body of every 4xx/5xx
+// 422 detail: { path: string; message: string }[], path dotted, e.g. "scenario.agents.Moon.mass" (".[key]" = the ID itself).
+// Malformed JSON → 400 { error } without detail.
 ```
 | Endpoint | Request | Response |
 |---|---|---|
@@ -269,10 +271,10 @@ new `app/api/`, `app/db/`, `app/migrations/`, `app/worker.py`, `app/tests/test_a
 | ID | What we'll do, concretely | Done when | Status |
 |---|---|---|---|
 | M3.1 | **Add Postgres.** A `db` service (`postgres:16-alpine`) in compose with a healthcheck (`pg_isready`) and a named volume. SQLAlchemy models for `runs`, `frames` and `sweeps` (§7), plus an `attempts` counter on runs for retries. An Alembic migration creates them. The app connects via `DATABASE_URL` | `alembic upgrade head` creates the tables on an empty DB | ✅ |
-| M3.2 | **Restructure the Flask app.** `app.py` becomes a `create_app()` factory that registers blueprints from `app/api/` (`runs.py`, `health.py`, `legacy.py`). Request bodies are validated by Pydantic models in `app/api/schemas.py`: agent IDs match the grammar, mass > 0, 1–32 agents, iterations 1–20000. Errors return the `Problem` JSON shape with field paths | Posting a bad scenario returns 422 naming the bad field | ☐ |
+| M3.2 | **Restructure the Flask app.** `app.py` becomes a `create_app()` factory that registers blueprints from `app/api/` (`runs.py`, `health.py`, `legacy.py`). Request bodies are validated by Pydantic models in `app/api/schemas.py`: agent IDs match the grammar, mass > 0, 1–32 agents, iterations 1–20000. Errors return the `Problem` JSON shape with field paths | Posting a bad scenario returns 422 naming the bad field | ✅ |
 | M3.3 | **Runs endpoints.** `POST /runs` inserts `status=queued` and returns 202 + `Location`. `GET /runs` lists newest first, paginated by an opaque cursor. `GET /runs/{id}` returns one run. `GET /healthz` checks the DB | Tests against a real Postgres (CI gets a Postgres service) | ☐ |
 | M3.4 | **The worker.** `python -m worker` runs as its own compose service. It loops: claim the oldest queued run with `UPDATE … WHERE id = (SELECT … FOR UPDATE SKIP LOCKED LIMIT 1)` so two workers can never take the same run. Then it marks it `running`, updates a heartbeat every 5 s, runs the simulator, writes the frames in bulk, and marks it `succeeded`, or `failed` with the error. A run whose heartbeat is > 30 s old (worker crashed) is put back in the queue, and fails after 3 attempts. Ctrl-C / SIGTERM finishes the current run cleanly | A test starts 2 workers on 10 runs: each runs exactly once. A killed worker's run is reclaimed | ☐ |
-| M3.5 | **Keep the old UI working.** Legacy `GET/POST /simulation` move into `api/legacy.py` unchanged (now stored in Postgres) | The M1 smoke tests still pass | ☐ |
+| M3.5 | **Keep the old UI working.** Legacy `GET/POST /simulation` move into `api/legacy.py` unchanged (now stored in Postgres) | The M1 smoke tests still pass | ✅ |
 
 **You verify:** `curl -X POST localhost:8000/runs -d '{…}'` returns instantly with an id, then `GET /runs/<id>` shows
 `queued → running → succeeded`. `docker compose logs worker` shows it picking the run up.

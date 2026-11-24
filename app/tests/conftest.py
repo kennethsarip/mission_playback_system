@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
+from flask import Flask
+from flask.testing import FlaskClient
 from sqlalchemy import Engine, make_url, text
 
 APP_DIR = Path(__file__).resolve().parent.parent
@@ -14,6 +16,7 @@ APP_DIR = Path(__file__).resolve().parent.parent
 # Tests run from app/ (the simulator resolves the parser binary relative to the cwd).
 sys.path.insert(0, str(APP_DIR))
 
+from app import create_app  # noqa: E402
 from db import make_engine  # noqa: E402
 
 TABLES = ("frames", "runs", "sweeps", "legacy_simulations")
@@ -65,12 +68,14 @@ def engine(migrated_engine: Engine) -> Iterator[Engine]:
         conn.execute(text(f"TRUNCATE {', '.join(TABLES)} RESTART IDENTITY CASCADE"))
 
 
-@pytest.fixture(scope="session")
-def client(tmp_path_factory):
-    """Flask test client backed by a throwaway SQLite file, so tests never touch a real DB."""
-    db_file = tmp_path_factory.mktemp("db") / "test.db"
-    os.environ["DATABASE_URL"] = f"sqlite:///{db_file}"
-    from app import app
+@pytest.fixture
+def app(pg_url: str, engine: Engine) -> Flask:
+    """The API wired to the throwaway database (emptied after each test by `engine`)."""
+    flask_app = create_app(pg_url)
+    flask_app.config.update(TESTING=True)
+    return flask_app
 
-    app.config.update(TESTING=True)
+
+@pytest.fixture
+def client(app: Flask) -> FlaskClient:
     return app.test_client()
