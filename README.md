@@ -28,7 +28,14 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
 
 ### Simulation correctness & performance
 - **Before:** Body1 ignored gravity, the timestep was stuck at 100, Body2's orbit radius swung 0.98–142 (should be ~60), and a run got quadratically slower with length (5,000 iterations: 1.78 s).
-- **After:** ⏳
+- **After (physics):**
+  - Both bodies attract each other.
+  - Steps adapt to the orbit: about 314 per orbit, based on the free-fall time.
+  - A second-order symplectic integrator (drift-kick-drift leapfrog) keeps energy constant to **0.00087 %** over 17 orbits, where it drifted **8.7 %** before.
+  - Runs are byte-for-byte reproducible.
+  - Tests check conservation of energy and momentum, a stable orbit shape and determinism.
+  - Two latent bugs fixed: a magic `t - 0.001` lookup that breaks with small steps, and a grammar typo that accepted `_` in names.
+- **After (performance):** ⏳ store indexing and query-parse caching.
 - **Why it matters:** a live playback of wrong physics is worse than no playback.
 
 ### Data & background jobs
@@ -62,8 +69,9 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
 | Metric | Before (upstream) | After |
 |---|---|---|
 | Simulate 500 / 2000 / 5000 iterations | 0.03 / 0.31 / 1.78 s (quadratic) | ⏳ |
-| Simulation build (query parsing) | 0.195 s, one subprocess per query | ⏳ |
-| Body2 orbital radius (should be ≈60) | 0.98 – 142 | ⏳ |
+| Simulation build (query parsing) | ~0.09 s warm, 20 subprocess spawns for 2 bodies (one per query) | ⏳ |
+| Earth–Moon separation over 17 orbits (a stable ellipse is 61–67) | 0.98 – 142 | **61.07 – 66.59** |
+| Max energy error over 17 orbits | 8.7 % | **0.00087 %** |
 | Time until first data visible in the UI | after the whole run | ⏳ |
 | Known-vulnerable dependencies (`npm audit`, `pip-audit`, `cargo audit`) | 24 npm (2 critical, 14 high) + 3 Python | **0** |
 

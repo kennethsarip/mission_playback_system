@@ -62,12 +62,12 @@ the playback clock lets users control time · tracing and profiles *prove* the s
 
 | Area | Defect | Evidence | Fixed in |
 |---|---|---|---|
-| Physics | Body1's velocity is bound to `identity`, so it ignores gravity (tutorial bug, `app/query_tutorial.md`) | Body1 moves in a straight line, y 0 → −74.85 | M2.1 |
-| Physics | `timestep_manager` always returns `100`. The `0.01` set in `app.py` is never used | The only step size is 100: ~29 steps per orbit | M2.2 |
-| Physics | Semi-implicit Euler at dt=100 | Body2 orbit radius swings 0.98–142 (should stay ~60) | M2.3 |
-| Physics | Body2 mass: form `0.0123` vs backend `0.123` | Two sources of truth | M2.4 |
-| Physics | `simulate()` reads the universe at `t - 0.001` (magic epsilon) | Snapshot reads across agents are ambiguous | M2.5 |
-| Parser | Grammar regex `[a-zA-z0-9]` (`A-z` also matches `` [\]^_` ``) | `queries/src/grammar.lalrpop` | M2.6 |
+| Physics | Body1's velocity is bound to `identity`, so it ignores gravity (tutorial bug, `app/query_tutorial.md`) | Body1 moves in a straight line, y 0 → −74.85 | ✅ M2.1 |
+| Physics | `timestep_manager` always returns `100`. The `0.01` set in `app.py` is never used | The only step size is 100: ~29 steps per orbit | ✅ M2.2 |
+| Physics | Semi-implicit Euler at dt=100 | Body2 orbit radius swings 0.98–142 (should stay ~60) | ✅ M2.3 |
+| Physics | Body2 mass: form `0.0123` vs backend `0.123` | Two sources of truth | ✅ M2.4 |
+| Physics | `simulate()` reads the universe at `t - 0.001` (magic epsilon) | Snapshot reads across agents are ambiguous | ✅ M2.5 |
+| Parser | Grammar regex `[a-zA-z0-9]` (`A-z` also matches `` [\]^_` ``) | `queries/src/grammar.lalrpop` | ✅ M2.6 |
 | Perf | `QRangeStore.__getitem__` scans every record | 500 / 2000 / 5000 iterations: 0.03 / 0.31 / **1.78 s** (quadratic) | M4.2 |
 | Perf | `parse_query` spawns one subprocess per query | Build 0.195 s for 10 queries, grows with agent count | M6.3 |
 | Backend | Whole run runs inside the request; saved as one JSON string in one SQLite row; only the latest run is retrievable | `app/app.py` | M3, M4 |
@@ -203,9 +203,15 @@ then sends `done`. Clients dedupe by `seq`.
 
 - **Build:** `Simulator.__init__` parses every state manager's `consumed`/`produced` query with the Rust binary
   into a JSON AST (`Base | Prev | Root | Agent | Access | Tuple`) and stores it in `sim_graph`.
-- **Run:** `simulate()` loops over agents. For each, it reads a universe snapshot, then `step()` keeps running state
-  managers whose inputs resolve (`find`) until all have produced (`put`). This is a dependency fixpoint: no progress
-  means a deadlock error. The result is written as `store[t, t_next] = newState`.
+- **Run:** `simulate()` loops over agents. For each, it reads the universe snapshot at its time t with
+  `store.before(t)` (every agent's last committed state, ranges with `low < t ≤ high`). Then `step()` keeps running
+  state managers whose inputs resolve (`find`) until all have produced (`put`). This is a dependency fixpoint: no
+  progress means a deadlock error. The result is written as `store[t, t_next] = newState`.
+- **Physics (`modsim.py`):** drift-kick-drift leapfrog. Each body computes every body's half-step position from the
+  shared snapshot, kicks its velocity with gravity at those positions, and drifts its position. The timestep is
+  `ETA · √(r³/(G·M))` (ETA = 0.02). It's symmetric, so all bodies compute the same dt and stay in **lockstep**, which
+  the snapshot read relies on. Bodies come from one template, `body_state_managers(other)`. The defaults are
+  `DEFAULT_SCENARIO`, and `initial_state(scenario)` adds `time`/`timeStep`.
 - **Query language:**
   - `x`: this agent's value from the current step.
   - `prev!(x)`: the previous step's value.
@@ -218,14 +224,13 @@ then sends `done`. Clients dedupe by `seq`.
 ## 10. Build plan
 
 Completed milestones are moved out of this section into [`BUILT_HISTORY.md`](BUILT_HISTORY.md) when they merge
-(M0, M1 so far). What remains is below. Each milestone ends with something that works end-to-end, is built on
+(M0–M2 so far). What remains is below. Each milestone ends with something that works end-to-end, is built on
 branch `m<N>-<slug>`, and merges to `main` via a PR with green CI. Status: ☐ todo · ◐ in progress · ✅ done.
 
 | # | Milestone | Working result at the end | Depends on | Status |
 |---|---|---|---|---|
-| M2 | Correct physics | Stable, deterministic orbits, proven by tests | — | ☐ |
 | M3 | Runs as background jobs | `POST /runs` returns instantly; a worker runs the sim; runs live in Postgres | — | ☐ |
-| M4 | Live data path | `curl -N /runs/{id}/stream` shows frames arriving as they're computed, for N agents | M2, M3 | ☐ |
+| M4 | Live data path | `curl -N /runs/{id}/stream` shows frames arriving as they're computed, for N agents | M3 | ☐ |
 | M5 | Live playback UI | **Headline feature works in the browser** | M4 | ☐ |
 | M6 | Prove performance & harden | Traces in Jaeger, before/after profiles, faster build, production-mode hardened containers | M4 | ☐ |
 | M7 | History, compare, sweeps | Browse past runs, overlay two, run a parameter sweep | M5 | ☐ |
@@ -237,36 +242,15 @@ stable interface.
 
 | Pair | Why it's safe | Meeting point | Merge first |
 |---|---|---|---|
-| **M2 ∥ M3** | M2 edits the sim (`modsim.py`, `simulator.py`, `store.py`, `queries/`). M3 edits the API/DB (`app.py`, `api/`, `db/`, `worker.py`, compose, `requirements.txt`) | The worker calls `Simulator(store, init).simulate()`, which M2 doesn't change | M2 |
 | **M5 ∥ M6** | M5 is `web/**` only. M6 is telemetry, Dockerfiles, compose, and the parser call in `simulator.py` | The API contract (§8), which M4 froze | M5 |
 | **M7 ∥ M8** | M7 is sweeps/stats + new pages. M8 is `infra/**` + benchmark scripts | Sweeps API (M7.2) feeds M8's benchmark, so M8.1 runs last | M7 |
 
 M4 can't overlap with anything: it's where the sim and the jobs are joined, and it freezes the API that M5–M7 build on.
 
 **Cut order if behind:** M8.2 kind → M7.5 sweep UI → M7.4 compare → M7.1 stats → M4.6 cancel.
-**Never cut:** M2.1–M2.3, M3, M4.1–M4.5, M5, M6.1–M6.2.
+**Never cut:** M3, M4.1–M4.5, M5, M6.1–M6.2.
 
 ---
-
-### M2 — Correct physics
-**In plain terms:** today the simulation *runs* but the answer is wrong. One planet ignores the other's gravity, the
-clock jumps 100 time units per step (about 29 steps per orbit), so the orbit flings itself apart. M2 makes the
-numbers physically right and repeatable, and proves it with tests.
-**Before → after:** orbit radius swings 0.98–142 → stays within ±2 % of 60 · Body1 drifts in a straight line →
-both bodies orbit their shared centre of mass · two identical runs may differ → byte-identical.
-**Files:** `app/modsim.py`, `app/simulator.py`, `app/store.py`, `queries/src/grammar.lalrpop`, `app/tests/test_sim*.py`,
-`web/src/SimulateForm.tsx` (default mass only).
-
-| ID | What we'll do, concretely | Done when | Status |
-|---|---|---|---|
-| M2.1 | **Turn on Body1's gravity.** In `modsim.agents["Body1"]`, swap the velocity state manager's `identity` for `propagate_velocity` and give it the same inputs Body2 has (`prev!(timeStep)`, `prev!(position)`, `prev!(velocity)`, `agent!(Body2).position`, `agent!(Body2).mass`), exactly as `query_tutorial.md` describes | Test: both bodies accelerate, and total momentum `m₁v₁ + m₂v₂` drifts < 1e-9 relative | ☐ |
-| M2.2 | **Make the timestep adapt.** `timestep_manager` stops returning 100. It reads the other body's position and velocity and returns `dt = η · distance / relative speed` (η ≈ 0.01), clamped between a min and max. Close and fast → small steps. Far and slow → big steps. The starting `0.01` from the request is used for the first step | No step of 100 on the default scenario. Steps per orbit recorded in §11 | ☐ |
-| M2.3 | **Use a stable integrator.** Make the update a proper *leapfrog / Velocity Verlet* step: half-kick velocity, drift position, recompute acceleration, half-kick again. This is the standard choice for orbits because energy doesn't drift. It stays inside the existing state-manager structure (no engine rewrite). We'll measure the simpler symplectic-Euler fix against it, and keep the simpler one if it already meets the criteria | Body2's radius stays within ±2 % over 10 orbits. Relative energy drift < 1e-3 | ☐ |
-| M2.4 | **One set of defaults.** `modsim.DEFAULT_SCENARIO` becomes the only definition of the default bodies, with Body2 mass 0.0123 (the real Moon/Earth ratio). The form's hardcoded copy is fixed to match. It disappears in M5.2, when the form loads presets from the API | Masses match everywhere | ☐ |
-| M2.5 | **Remove the magic `t - 0.001`.** The simulator reads "every agent's latest committed state at or before t" explicitly. The epsilon breaks as soon as adaptive steps get smaller than 0.001, which M2.2 makes possible. Also remove any unseeded randomness | A determinism test runs the same scenario 3× and gets byte-identical output | ☐ |
-| M2.6 | **Fix the grammar typo.** `[a-zA-z0-9]` → `[a-zA-Z0-9]`. `A-z` also matches `` [ \ ] ^ _ ` ``, so `agent!(Body_1)` parses today when it shouldn't | Rust test rejects `agent!(Body_1)` | ☐ |
-
-**You verify:** `make test` shows the physics tests passing. §11 shows the orbit radius and energy drift before vs after.
 
 ### M3 — Runs as background jobs
 **In plain terms:** today the browser's request waits while the whole simulation runs inside the web server, and the
@@ -303,8 +287,8 @@ iterations 1.78 s, slowing quadratically → ≥ 10× faster, growing linearly �
 | ID | What we'll do, concretely | Done when | Status |
 |---|---|---|---|
 | M4.1 | **A hook for each step.** `Simulator.simulate(iterations, on_frame=callback)` calls `callback(t_start, t_end, state)` once per committed step, in order. Nothing else changes for existing callers | Test checks call order and count | ☐ |
-| M4.2 | **Fix the slow store.** `QRangeStore` keeps records sorted by start time. A lookup binary-searches to the last record starting ≤ t and scans back only as far as a record could still cover t, instead of scanning everything. Same interface, same doctests. The "before" timing is recorded first | 5000 iterations ≥ 10× faster, and 2000 → 5000 iterations takes ≤ 3× longer (linear, not quadratic) | ☐ |
-| M4.3 | **Any number of bodies.** Replace the two hand-written agent definitions with `body_state_managers(agent_id, others)`, which generates each body's state managers and queries (`agent!(X).position` for every other body X). `propagate_velocity` sums gravity from all of them | A 3-body figure-8 runs and keeps its shape. Energy test passes for 3 and 8 bodies | ☐ |
+| M4.2 | **Fix the slow store.** `QRangeStore` keeps records sorted by start time. A lookup binary-searches to the last record starting ≤ t and scans back only as far as a record could still cover t, instead of scanning everything. This applies to both `store[t]` and `store.before(t)`, which the simulator calls every step. Same interface, same doctests. The "before" timing is recorded first | 5000 iterations ≥ 10× faster, and 2000 → 5000 iterations takes ≤ 3× longer (linear, not quadratic) | ☐ |
+| M4.3 | **Any number of bodies.** Generalise M2's `body_state_managers(other)` to `body_state_managers(others)`, generating each body's queries for every other body X (`agent!(X).position`, `.velocity`, `.mass`), and build `sim_graph` from the scenario's agents instead of the fixed `agents` dict. `propagate_velocity` sums gravity from all of them at the half-step positions. The timestep becomes the minimum free-fall time over **all** pairs, so every body still computes the same dt and stays in lockstep | A 3-body figure-8 runs and keeps its shape. Energy test passes for 3 and 8 bodies | ☐ |
 | M4.4 | **Save steps as they happen.** The worker's `on_frame` buffers steps and every 100 does one `INSERT` of the batch plus `NOTIFY run_<id>` in the same transaction. Each frame gets a run-wide sequence number `seq`. `GET /runs/{id}/frames?from_t&to_t&agent&stride` returns a time range, thinned by `stride` for long runs, paginated | A 5000-step run never sits fully in worker memory. EXPLAIN shows the `(run_id, t_start)` index used | ☐ |
 | M4.5 | **Stream to listeners (SSE).** `GET /runs/{id}/stream` first replays stored frames after the client's `Last-Event-ID`, then `LISTEN`s for new-frame notifications and pushes each batch as an SSE event (`id: <seq>`). It sends `: keepalive` every 15 s and a final `done`/`error`. A disconnected client reconnects and resumes exactly where it left off. The API moves to gunicorn with threaded workers, since each open stream holds a thread | A test disconnects mid-run, reconnects with `Last-Event-ID`, and sees no gaps or duplicates | ☐ |
 | M4.6 | **Presets + cancel.** `GET /presets` serves ready-made scenarios: Earth–Moon (`DEFAULT_SCENARIO`), the 3-body figure-8 (published initial conditions), and a small inner solar system. `POST /runs/{id}/cancel` sets a flag the worker checks between batches | Presets match §8. A cancelled run stops within one batch with status `cancelled` | ☐ |
@@ -343,7 +327,7 @@ flamegraphs · debug server as root in ~1 GB images → gunicorn as a non-root u
 |---|---|---|---|
 | M6.1 | **Tracing setup.** `app/telemetry.py` configures OpenTelemetry: automatic spans for every Flask request and SQL query, exported to Jaeger. Jaeger runs only when asked (`docker compose --profile obs up`), so the default stack stays light | Jaeger shows a request with its SQL spans | ☐ |
 | M6.2 | **One trace per run, end to end.** The API saves the trace id on the run row (`traceparent`). The worker continues that trace and adds spans `sim.build`, `sim.step` (per batch) and `db.frames.insert` | A single trace shows POST → queue wait → simulation → inserts | ☐ |
-| M6.3 | **Faster simulator start-up.** Today every query spawns the Rust binary separately (10 spawns for 2 bodies, ~90 for 8). The binary gains a batch mode (JSON array of queries in → JSON array of results out), and Python sends all unique queries in one call and caches them. Binary path via `QUERY_PARSER_BIN` | Build time stays flat as the body count grows (§11) | ☐ |
+| M6.3 | **Faster simulator start-up.** Today every query spawns the Rust binary separately (20 spawns for 2 bodies, growing with every body added). The binary gains a batch mode (JSON array of queries in → JSON array of results out), and Python sends all unique queries in one call and caches them. Binary path via `QUERY_PARSER_BIN` | Build time stays flat as the body count grows (§11) | ☐ |
 | M6.4 | **Flamegraphs, before and after.** `make profile` runs a fixed scenario under `py-spy` and saves an SVG flamegraph to `files/perf/`. It's run on the original code (commit `e221a6f`, in a temporary worktree) and on the current code | §11 rows + images ready for the README | ☐ |
 | M6.5 | **Production containers.** API under gunicorn (no `--debug`), worker separate, healthchecks with `depends_on: service_healthy`. Images are multi-stage: Rust compiled in a builder, shipped on `python:3.12-slim` without compilers. A non-root `USER`. The web image serves a static build via unprivileged nginx. Hot-reload dev mode moves to a compose override (`make dev`) | `id -u` ≠ 0 in every container. Image sizes before/after in §11 | ☐ |
 
@@ -401,13 +385,14 @@ Append rows; never edit old ones. The rows below are the original code's baselin
 | 2026-11-24 | `e221a6f` | simulator build (10 queries) | same | 0.195 s |
 | 2026-11-24 | `e221a6f` | step sizes / Body2 orbit radius min–max / Body1 drift | same, inspect `store.store` | {100.0} / 0.98–142.0 / y 0 → −74.85 |
 | 2026-11-24 | `e221a6f` | npm vulnerabilities | `cd web && npm audit` | 24 (2 critical, 14 high, 6 moderate, 2 low) |
+| 2026-11-24 | `e221a6f` | correction (M2): build re-measured warm, 5 runs | count `parse_query` calls during `Simulator(...)` | 20 parser calls (not 10), 0.08–0.10 s; the 0.195 s above was a cold start |
 | 2026-11-24 | `e221a6f` | Python vulnerabilities | `cd app && uvx --python 3.12 pip-audit -r requirements.txt` | 3 (flask-cors 5.0.1 → 6.0.0) |
 
 ## 12. Working process
 
 - **Sequential by default.** One milestone at a time, on branch `m<N>-<slug>` off `main`. Commit per task. At the end:
   push, open a PR on `origin`, wait for CI green (M1+), merge to `main`, then start the next milestone from `main`.
-- **Parallel only for the pairs in §10's parallel table** (M2 ∥ M3, M5 ∥ M6, M7 ∥ M8), and only when the developer
+- **Parallel only for the pairs in §10's parallel table** (M5 ∥ M6, M7 ∥ M8), and only when the developer
   chooses to. Create a second worktree with `scripts/worktree.sh <slot 1-4> <branch>` (it sets unique ports and a
   compose project name in that worktree's `.env`). Open it in its own VS Code window and run `claude` there. Each side
   edits only the files listed for its milestone. Merge the earlier-numbered one first, then rebase the other.
