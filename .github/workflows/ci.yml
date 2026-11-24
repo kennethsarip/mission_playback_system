@@ -6,6 +6,8 @@ on:
   push:
     branches: [main]
 
+# Every job has a timeout so a hung test (e.g. a broken deadlock check) fails fast instead of
+# running for GitHub's 6-hour default.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -20,6 +22,7 @@ jobs:
   rust:
     name: Rust (fmt, clippy, test)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -33,6 +36,7 @@ jobs:
   python:
     name: Python (ruff, pytest)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -45,6 +49,7 @@ jobs:
   web:
     name: Web (eslint, tsc, vitest, build)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: web
@@ -64,6 +69,7 @@ jobs:
   audit:
     name: Dependency audit
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
@@ -78,6 +84,7 @@ jobs:
   docker:
     name: Docker images build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - run: docker compose build

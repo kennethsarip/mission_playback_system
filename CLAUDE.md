@@ -114,6 +114,7 @@ queries/                Rust query parser: LALRPOP grammar → JSON AST on stdou
 web/src/                React app. config.ts holds API_URL from VITE_API_URL
   (planned) api/ hooks/ components/ pages/
 scripts/worktree.sh     Creates a worktree for a parallel step (§12)
+scripts/mutate.py       Mutation check: proves a test fails when its behavior breaks (§13)
 Makefile                lint / test / audit / check / fmt / up (§6)
 .github/                ci.yml (Rust, Python, web, audit, Docker jobs) · dependabot.yml
 BUILT_HISTORY.md        Merged milestones + dependency updates: decisions, findings, evidence (template inside)
@@ -225,13 +226,12 @@ then sends `done`. Clients dedupe by `seq`.
 ## 10. Build plan
 
 Completed milestones are moved out of this section into [`BUILT_HISTORY.md`](BUILT_HISTORY.md) when they merge
-(M0–M2 so far). What remains is below. Each milestone ends with something that works end-to-end, is built on
+(M0–M2 and T1 so far). What remains is below. Each milestone ends with something that works end-to-end, is built on
 branch `m<N>-<slug>`, and merges to `main` via a PR with green CI. Status: ☐ todo · ◐ in progress · ✅ done.
 
 | # | Milestone | Working result at the end | Depends on | Status |
 |---|---|---|---|---|
-| T1 | Test hardening | Every existing public behavior has a test proven to catch its breakage | — | ☐ |
-| M3 | Runs as background jobs | `POST /runs` returns instantly; a worker runs the sim; runs live in Postgres | T1 | ☐ |
+| M3 | Runs as background jobs | `POST /runs` returns instantly; a worker runs the sim; runs live in Postgres | — | ☐ |
 | M4 | Live data path | `curl -N /runs/{id}/stream` shows frames arriving as they're computed, for N agents | M3 | ☐ |
 | M5 | Live playback UI | **Headline feature works in the browser** | M4 | ☐ |
 | M6 | Prove performance & harden | Traces in Jaeger, before/after profiles, faster build, production-mode hardened containers | M4 | ☐ |
@@ -250,24 +250,9 @@ stable interface.
 M4 can't overlap with anything: it's where the sim and the jobs are joined, and it freezes the API that M5–M7 build on.
 
 **Cut order if behind:** M8.2 kind → M7.5 sweep UI → M7.4 compare → M7.1 stats → M4.6 cancel.
-**Never cut:** T1, M3, M4.1–M4.5, M5, M6.1–M6.2.
+**Never cut:** M3, M4.1–M4.5, M5, M6.1–M6.2.
 
 ---
-
-### T1 — Test hardening
-**In plain terms:** an audit (deliberately breaking code to see if any test notices) found behavior that could break
-silently. T1 adds a test for each gap, and every new test is proven with a mutation check before it's committed.
-**Files:** `app/tests/`, `queries/src/lib.rs` (+ a parser-binary test), `web/src/**/*.test.tsx`. No production code.
-
-| ID | Gap → test to add | Proven by breaking | Status |
-|---|---|---|---|
-| T1.1 | Timestep clamps `DT_MIN`/`DT_MAX` untested | Removing the clamp | ☐ |
-| T1.2 | Physics helpers: `propagate_position` (drift), equal-and-opposite `propagate_velocity`, `initial_state` | Changing the half-step, a sign, a default | ☐ |
-| T1.3 | Simulator engine errors: deadlock detection, "cannot produce `prev!`", tuple production, a bad query raising | Removing each check | ☐ |
-| T1.4 | Query parser output for every form: `root!`, `agent!()`, field access, nested access, tuples and the trailing-comma rule, whitespace/newlines; the binary's stdin → stdout JSON and non-zero exit on bad input | Changing each grammar rule | ☐ |
-| T1.5 | Frontend: form submit (payload sent, navigation), results page builds plots from fetched frames, `API_URL` fallback | Changing the payload, the route, the frame parsing | ☐ |
-
-**You verify:** the PR description lists every new test with the mutation that made it fail.
 
 ### M3 — Runs as background jobs
 **In plain terms:** today the browser's request waits while the whole simulation runs inside the web server, and the
@@ -436,7 +421,9 @@ Append rows; never edit old ones. The rows below are the original code's baselin
   - **New behavior or bug fix → red-green.** Write the test first and run it against the code *without* the change:
     it must **fail** (for the right reason, not an import error), then pass with the change.
   - **Behavior that already works (guards: determinism, CORS, lockstep…) → mutation check.** Deliberately break the
-    code the test protects, run the test, see it **fail**, restore the code (`git checkout -- <file>`), see it pass.
+    code the test protects, run the test, see it **fail**, restore, see it pass. Use `scripts/mutate.py` (a JSON list
+    of `{file, old, new, cmd}`; it restores files and clears Python's bytecode cache, which otherwise causes false
+    "MISSED" results). Put the mutation list and its output in the PR description.
   - **Record the proof** in the PR description: each new test, how it was proven (red-green or mutation), and the
     failing output line.
   - **Comprehensive means:** happy path, every error/validation branch, boundaries (empty, min/max, off-by-one),
