@@ -6,6 +6,58 @@ surprising along the way. The remaining plan lives in [`CLAUDE.md`](CLAUDE.md).
 
 ---
 
+## M2 — Correct physics
+**Merged:** 2026-11-24 · **PR:** [#2](https://github.com/kennethsarip/sedaro-nano/pull/2) · **Branch:** `m2-correct-physics`
+
+**In plain terms:** the simulation ran, but its answers were wrong. One body ignored the other's gravity, the clock
+jumped 100 time units per step, and energy (which physics says must stay constant) drifted 8.7 % over 17 orbits.
+M2 made the physics right and repeatable, and proved it with tests that check conservation laws.
+
+### What was built
+| ID | What was done | Result |
+|---|---|---|
+| M2.1 | Body1's velocity was bound to `identity`. Both bodies now get the same state managers from one template, `body_state_managers(other)`, so each feels the other's gravity | Earth wobbles in response to the Moon. Total momentum conserved to < 1e-9 |
+| M2.2 | Adaptive timestep `dt = 0.02 · √(r³ / (G·M))`, a fraction of the free-fall time, about 314 steps per circular orbit. It replaces the constant 100. We chose it over the planned distance/speed rule because it can't blow up when the relative speed is ~0, and it's symmetric, so both bodies compute the identical dt and stay in lockstep | dt now 9.5–10.8 along the orbit (was always 100) |
+| M2.3 | **Drift-kick-drift leapfrog**, a second-order symplectic integrator. Textbook Velocity Verlet needs the other body's *new* position mid-step, which the one-snapshot-per-step design can't give. In DKD, every body computes everyone's half-step position from the shared snapshot. Also fixed a hidden bug: position/velocity advanced by the *previous* step's dt while the clock used the *current* one | Energy error over ~17 orbits: 8.7 % → 0.00087 % |
+| M2.4 | `DEFAULT_SCENARIO` is the single definition of the defaults. Body2's mass is 0.0123, the real Moon/Earth ratio: only that value gives ~zero total momentum, so 0.123 was the typo. The form already used 0.0123. `initial_state()` replaces the hardcoded `time`/`timeStep` in `app.py` | One definition. Form and backend agree |
+| M2.5 | `QRangeStore.before(t)` returns ranges with `low < t ≤ high`, the exact limit of `store[t − ε]`. The simulator uses it instead of reading at `t − 0.001`, which returned stale states once steps got below 0.001 | Test with dt ≈ 1.4e-5 passes (it fails on the old read). Output byte-identical across processes |
+| M2.6 | Grammar `[a-zA-z0-9]` → `[a-zA-Z0-9]`. `A-z` spans ASCII 65–122, which also includes `[ \ ] ^ _` and the backtick | `agent!(Body_1)` now rejected. The test fails on the old grammar |
+
+### Found along the way
+- **The "±2 % radius" acceptance criterion was wrong.** The default Moon orbit is genuinely *elliptical*: its starting
+  speed 0.13 is above the circular 0.1288, so the separation naturally swings 61.07–66.59 even with a near-perfect
+  integrator. The test now checks the orbit's shape stays the same orbit after orbit (closest/farthest points within
+  0.1 %), which is what actually detects numerical error.
+- **Prototyped before committing:** at the same step count, DKD leapfrog has ~170× lower energy error than the existing
+  integrator (8.7e-6 vs 1.5e-3).
+- **Accuracy costs steps:** covering the same 17 orbits now takes 5,000 steps instead of 500. Because the store lookup
+  is still quadratic, that's 1.88 s instead of 0.03 s. M4.2 fixes the store.
+- **Baseline correction:** the original build makes 20 parser calls, not 10. The 0.195 s baseline was a cold start:
+  warm, the build takes ~0.08 s before and ~0.07 s after.
+- **Both new tests were proven against the old code:** the close-encounter test and the grammar test each fail when the
+  fix is reverted.
+
+### Commits
+`46ef184` fix(sim): mutual gravity, leapfrog integrator, adaptive timestep · `f883541` fix(sim): exact snapshot reads +
+physics invariant tests · `ce8e7e1` fix(queries): identifiers letters and digits only · (+ docs: move M2 into this file)
+
+### Evidence
+Measured from `app/` with `uv run --python 3.12 --with numpy`, running `Simulator(QRangeStore(), initial_state(DEFAULT_SCENARIO)).simulate(n)`.
+
+| Date | Metric | Before (`main`, original physics) | After |
+|---|---|---|---|
+| 2026-11-24 | Max energy error over ~17 orbits (t ≈ 50,000) | 8.7 % (500 steps of dt 100) | **8.7e-6** (5,000 adaptive steps) |
+| 2026-11-24 | Earth–Moon separation over 17 orbits | 0.98–142 (Body1 fixed, orbit flung apart) | **61.07–66.59** (stable ellipse) |
+| 2026-11-24 | Step size | always 100 | 9.49–10.80 |
+| 2026-11-24 | Total momentum drift (relative) | Body1 ignored gravity | < 1e-9 (test) |
+| 2026-11-24 | simulate 500 / 2000 / 5000 steps | 0.03 / 0.31 / 1.78 s | 0.04 / 0.39 / 1.88 s (same quadratic store, M4.2) |
+| 2026-11-24 | Build (warm, 5 runs) | 0.08–0.10 s, 20 parser calls | 0.06–0.08 s, 20 parser calls |
+| 2026-11-24 | Tests | 4 pytest, 1 cargo | **14 pytest, 2 cargo** |
+
+**How to re-verify:** `make test` (look for `test_sim_physics.py`), or check out `main` and run the snippet above.
+
+---
+
 ## M1 — Safety net
 **Merged:** 2026-11-24 · **PR:** [#1](https://github.com/kennethsarip/sedaro-nano/pull/1) · **Branch:** `m1-safety-net`
 
