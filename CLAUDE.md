@@ -116,7 +116,7 @@ web/src/                React app. config.ts holds API_URL from VITE_API_URL
 scripts/worktree.sh     Creates a worktree for a parallel step (§12)
 Makefile                lint / test / audit / check / fmt / up (§6)
 .github/                ci.yml (Rust, Python, web, audit, Docker jobs) · dependabot.yml
-BUILT_HISTORY.md        Completed milestones: what was built, findings, evidence
+BUILT_HISTORY.md        Merged milestones + dependency updates: decisions, findings, evidence (template inside)
 (planned) infra/k8s/  files/perf/
 ```
 
@@ -415,10 +415,9 @@ Append rows; never edit old ones. The rows below are the original code's baselin
   edits only the files listed for its milestone. Merge the earlier-numbered one first, then rebase the other.
 - **After each task (same commit):** set its Status in §10, add any numbers to §11, and update the README section for
   that area when reviewers would notice the change.
-- **When a milestone merges (every time, same PR):** move its §10 section to the top of `BUILT_HISTORY.md` and expand
-  it: what was built, what was found along the way, commits, the PR link, and how to re-verify. Move its evidence rows
-  out of §11 into that entry. Delete its row from the §10 table. Update the README's results and "What changed"
-  sections. Only then merge.
+- **When a milestone merges (every time, same PR):** add its entry to `BUILT_HISTORY.md` by following that file's
+  "How to add an entry" section (template + rules). That moves its §10 section and §11 evidence rows out of this file.
+  Update the README's results and "What changed" sections. Only then merge.
 - **Dependency PRs (Dependabot or manual):** merge only when **every** check is green, Docker build included. The
   Rust job uses the latest toolchain, so only the Docker build catches a too-old pinned image. Merge toolchain/image
   bumps first, then click "Update branch" on the others so CI re-runs on top of them. After merging, add a line to the
