@@ -4,6 +4,9 @@ Completed milestones, newest first. When a milestone merges to `main`, its secti
 together with its evidence rows from §11. Each entry records what was built, why, how it was verified, and anything
 surprising along the way. The remaining plan lives in [`CLAUDE.md`](CLAUDE.md).
 
+Dependency updates (Dependabot or manual) are logged separately at the end, in
+[Dependency updates](#dependency-updates).
+
 ---
 
 ## M2 — Correct physics
@@ -127,3 +130,18 @@ The rows used as "before" numbers in later milestones stay in CLAUDE.md §11. Th
 | Date | Metric | Command | Value |
 |---|---|---|---|
 | 2026-11-24 | Stack smoke test after env changes | `docker compose up`; `POST /simulation` | 200 in 0.11 s, 1001 frames; CORS header correct |
+
+---
+
+## Dependency updates
+Newest first. Each row is a merged dependency PR, with every check green, Docker build included (CLAUDE.md §12).
+
+| Merged | PR | Change | Notes |
+|---|---|---|---|
+| 2026-11-24 | [#7](https://github.com/kennethsarip/sedaro-nano/pull/7) | Rust crates: lalrpop / lalrpop-util 0.22 → 0.23.2 (+ transitive) | **First run failed the Docker build**: a new transitive crate (`crypto-common` 0.2) uses Rust's 2024 edition, which needs Rust ≥ 1.85, while the image was still `rust:1.84`. The Rust CI job passed because it uses the latest toolchain. It went green after #3 was merged and the branch updated from `main`. M2's grammar tests pass on 0.23 |
+| 2026-11-24 | [#3](https://github.com/kennethsarip/sedaro-nano/pull/3) | Docker builder image `rust:1.84` → `rust:1.99` (`app/Dockerfile`) | Prerequisite for #7. Rule since: the image must stay ≥ 1.85 |
+| 2026-11-24 | [#6](https://github.com/kennethsarip/sedaro-nano/pull/6) | `actions/setup-node` 4 → 7 | CI only |
+| 2026-11-24 | [#4](https://github.com/kennethsarip/sedaro-nano/pull/4) | `astral-sh/setup-uv` 6 → 7 | CI only |
+| 2026-11-24 | [#2](https://github.com/kennethsarip/sedaro-nano/pull/2) | `actions/checkout` 4 → 7 | CI only |
+| 2026-11-24 | [#8](https://github.com/kennethsarip/sedaro-nano/pull/8) | Python: flask 3.0 → 3.1, Flask-SQLAlchemy 3.0 → 3.1, numpy 2.1 → 2.5.5; dev: pytest 8.3 → 9.2, ruff 0.8 → 0.17, pip-audit 2.9 → 2.10 | All tests and lint pass unchanged |
+
