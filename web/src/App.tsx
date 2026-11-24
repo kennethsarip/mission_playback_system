@@ -2,6 +2,7 @@ import { Flex, Heading, Separator, Table } from '@radix-ui/themes';
 import { useEffect, useState } from 'react';
 import Plot from 'react-plotly.js';
 import { Link } from 'react-router-dom';
+import { API_URL } from 'config';
 import { Routes } from 'routes';
 
 // Input data from the simulation
@@ -28,7 +29,7 @@ const App = () => {
 
       try {
         // data should be populated from a POST call to the simulation server
-        const response = await fetch('http://localhost:8000/simulation');
+        const response = await fetch(`${API_URL}/simulation`);
         if (canceled) return;
         const data: DataPoint[] = await response.json();
         const updatedPositionData: PlottedFrame = {};

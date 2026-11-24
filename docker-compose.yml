@@ -1,19 +1,23 @@
+# Ports and URLs come from .env (see .env.example) so several worktrees can run stacks side by side.
+# Do not add `container_name`: it forces global names and breaks parallel stacks.
 services:
   web:
-    container_name: web
     build: web
     ports:
-      - '3030:3030'
+      - '${WEB_PORT:-3030}:3030'
+    environment:
+      VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
     volumes:
       - ./web/:/web/
       - /web/node_modules/
   app:
-    container_name: app
     build:
       context: .
       dockerfile: app/Dockerfile
     ports:
-      - '8000:8000'
+      - '${API_PORT:-8000}:8000'
+    environment:
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3030}
     volumes:
       - ./app/:/app/
       - /app/instance/

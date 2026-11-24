@@ -3,6 +3,7 @@ import { Button, Card, Flex, Heading, Separator, TextField } from '@radix-ui/the
 import _ from 'lodash';
 import React, { useCallback, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { API_URL } from 'config';
 import { Routes } from 'routes';
 
 type FormValue = number | '';
@@ -53,7 +54,7 @@ const SimulateForm: React.FC = () => {
     async (e: React.FormEvent) => {
       e.preventDefault();
       try {
-        const response = await fetch('http://localhost:8000/simulation', {
+        const response = await fetch(`${API_URL}/simulation`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

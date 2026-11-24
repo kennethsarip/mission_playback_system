@@ -1,6 +1,7 @@
 # HTTP SERVER
 
 import json
+import os
 
 from flask import Flask, request
 from flask_cors import CORS
@@ -18,7 +19,8 @@ class Base(DeclarativeBase):
 ############################## Application Configuration ##############################
 
 app = Flask(__name__)
-CORS(app, origins=["http://localhost:3030"])
+CORS_ORIGINS = [o.strip() for o in os.environ.get("CORS_ORIGINS", "http://localhost:3030").split(",")]
+CORS(app, origins=CORS_ORIGINS)
 
 db = SQLAlchemy(model_class=Base)
 app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///database.db"
