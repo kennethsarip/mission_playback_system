@@ -121,7 +121,9 @@ cp .env.example .env && docker compose up --build            # web http://localh
 cd queries && cargo build --release && cargo test            # build the parser before running the sim locally
 cd app && uv run --python 3.12 --with numpy python test.py   # run from app/ (parser path is ../queries/…)
 cd web && npm install && npx tsc --noEmit
-make check                                                   # (after M1.1) everything CI runs
+make check                                                   # lint + test + audit: every CI job except the Docker build
+make fmt                                                     # auto-format Python and Rust
+make up                                                      # docker compose up, recreating the node_modules volume
 ```
 Don't claim a command passes unless you ran it. Mark commands that don't exist yet as *planned*.
 
@@ -216,7 +218,7 @@ worktree (§12), because the two touch different files. Status: ☐ todo · ◐ 
 | # | Milestone | Working result at the end | Status |
 |---|---|---|---|
 | M0 | Foundation | Env-driven ports/CORS/API URL, this plan, README skeleton | ✅ |
-| M1 | Safety net | Every push runs lint + tests + audits. 0 high/critical vulnerabilities | ☐ |
+| M1 | Safety net | Every push runs lint + tests + audits. 0 high/critical vulnerabilities | ◐ |
 | M2 | Correct physics | Stable, deterministic orbits, proven by tests | ☐ |
 | M3 | Runs as background jobs | `POST /runs` returns instantly; a worker runs the sim; runs live in Postgres | ☐ |
 | M4 | Live data path | `curl -N /runs/{id}/stream` shows frames arriving as they're computed, for N agents | ☐ |
@@ -233,12 +235,12 @@ worktree (§12), because the two touch different files. Status: ☐ todo · ◐ 
 *Why first:* every later milestone is checked automatically, and the vulnerabilities are cheap to fix now.
 | ID | Task | Acceptance criteria | Status |
 |---|---|---|---|
-| M1.1 | `Makefile`: `lint`, `test`, `check`, `up`, `down` | `make check` runs exactly what CI runs | ☐ |
-| M1.2 | Lint/format config: ruff (`app/pyproject.toml`, py3.12, line 100), `cargo fmt`/`clippy -D warnings`, eslint + typescript-eslint (`web/`). Existing code formatted in a separate `style:` commit | `make lint` clean | ☐ |
-| M1.3 | Test scaffolding: pytest in `app/tests/` (doctests for `store.py` run via pytest, and `doctest.testmod()` no longer runs on import), vitest + Testing Library in `web/`, a smoke test of the current `/simulation` endpoint | `make test` green | ☐ |
-| M1.4 | GitHub Actions `ci.yml`: parallel `python`, `rust` (cached), `web` (lint/test/build), `docker` (compose build). Runs on PRs + main. Cancels superseded runs | Green on a PR. Wall time in §11 | ☐ |
-| M1.5 | Audit job (`pip-audit`, `npm audit --audit-level=high`, `cargo audit`) + `.github/dependabot.yml` | Fails on high/critical | ☐ |
-| M1.6 | Fix the vulnerabilities: `npm audit fix` (non-breaking), `flask-cors ~=6.0`, re-check the app still works | 0 high/critical. Before/after in §11 | ☐ |
+| M1.1 | `Makefile`: `lint`, `test`, `audit`, `check`, `fmt`, `build`, `up`, `down` | `make check` runs every CI job except the Docker build | ✅ |
+| M1.2 | Lint/format config: ruff (`app/pyproject.toml`, py3.12, line 100), `cargo fmt`/`clippy -D warnings`, eslint + typescript-eslint (`web/`). Existing code formatted in a separate `style:` commit | `make lint` clean | ✅ |
+| M1.3 | Test scaffolding: pytest in `app/tests/` (doctests for `store.py` run via pytest, and `doctest.testmod()` no longer runs on import), vitest + Testing Library in `web/`, a smoke test of the current `/simulation` endpoint | `make test` green | ✅ |
+| M1.4 | GitHub Actions `ci.yml`: parallel `python`, `rust` (cached), `web` (lint/test/build), `docker` (compose build). Runs on PRs + main. Cancels superseded runs | Green on a PR. Wall time in §11 | ◐ |
+| M1.5 | Audit job (`pip-audit`, `npm audit --audit-level=high`, `cargo audit`) + `.github/dependabot.yml` | Fails on high/critical | ✅ |
+| M1.6 | Fix the vulnerabilities: `npm audit fix`, then the majors it couldn't fix (Vite 5→7, React Router 6→7, Plotly 2→4 via audit fix, Vitest 4), `flask-cors ~=6.0`, `keccak` 0.1.6. Re-check the app still works | 0 vulnerabilities in all three ecosystems. Before/after in §11 | ✅ |
 **You verify:** open the PR on GitHub and see every CI job green. Run `make check` locally.
 
 ### M2 — Correct physics
@@ -337,6 +339,9 @@ Every number claimed in the README must appear here with its command. Append row
 | 2026-11-24 | `e221a6f` | npm vulnerabilities | `cd web && npm audit` | 24 (2 critical, 14 high, 6 moderate, 2 low) |
 | 2026-11-24 | `e221a6f` | Python vulnerabilities | `cd app && uvx --python 3.12 pip-audit -r requirements.txt` | 3 (flask-cors 5.0.1 → 6.0.0) |
 | 2026-11-24 | `025101c` | stack smoke test | `docker compose up`; `POST /simulation` | 200 in 0.11 s, 1001 frames |
+| 2026-11-24 | M1 | npm vulnerabilities after fixes | `cd web && npm audit` | **0** (was 24) |
+| 2026-11-24 | M1 | Python / Rust vulnerabilities after fixes | `make audit` | **0 / 0** (was 3 / 1 unsound+yanked `keccak` warning) |
+| 2026-11-24 | M1 | full local check | `time make check` | green in 22 s (4 pytest, 1 cargo, 1 vitest) |
 
 ## 12. Working process
 
