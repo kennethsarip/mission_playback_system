@@ -69,11 +69,11 @@ the playback clock lets users control time · tracing and profiles *prove* the s
 | Physics | `simulate()` reads the universe at `t - 0.001` (magic epsilon) | Snapshot reads across agents are ambiguous | ✅ M2.5 |
 | Parser | Grammar regex `[a-zA-z0-9]` (`A-z` also matches `` [\]^_` ``) | `queries/src/grammar.lalrpop` | ✅ M2.6 |
 | Perf | `QRangeStore.__getitem__` scans every record | 500 / 2000 / 5000 iterations: 0.03 / 0.31 / **1.78 s** (quadratic) | M4.2 |
-| Perf | `parse_query` spawns one subprocess per query | Build 0.195 s for 10 queries, grows with agent count | M6.3 |
+| Perf | `parse_query` spawns one subprocess per query | 20 spawns for 2 bodies (~0.09 s warm), grows with agent count | M6.3 |
 | Backend | Whole run runs inside the request; saved as one JSON string in one SQLite row; only the latest run is retrievable | `app/app.py` | M3, M4 |
 | Platform | No CI, no lint, no tests beyond doctests (which run on import); `flask run --debug` as root | `app/Dockerfile`, `app/store.py` | CI/lint/tests ✅ M1 · containers M6 |
 | Security | 24 known-vulnerable npm packages (2 critical, 14 high) + 3 advisories in `flask-cors` 5.0.1 | §11 | ✅ M1.6 (now 0) |
-| Frontend | Body1/Body2 hardcoded (~200 duplicated lines); results only after completion; no loading/error states; dead `agentId == "time"` check | `web/src/*.tsx` | M5 |
+| Frontend | Body1/Body2 hardcoded (~200 duplicated lines); results only after completion; no loading/error states | `web/src/*.tsx` | M5 (dead `agentId == "time"` check ✅ removed in M1) |
 
 *A "vulnerability" is a publicly disclosed security flaw (CVE/advisory) in a specific version of a third-party
 package. Upgrading to a patched version removes it. Notable ones here: XSS in the Plotly/MapLibre charting stack;
@@ -82,17 +82,17 @@ prototype pollution in lodash; CORS handling flaws in flask-cors.*
 
 ## 4. Tech stack & settled decisions
 
-| Layer | Choice | Why (don't revisit without a reason written in §12) |
+| Layer | Choice | Why (don't revisit without a reason in the PR description and this table) |
 |---|---|---|
-| Sim | Python 3.12 + numpy, Velocity Verlet, adaptive dt | Keep Sedaro's state-manager design; fix it, don't rewrite it |
-| Query parser | Rust 2021 + LALRPOP 0.22, called as a subprocess, **cached and batched** | Most of the speed win without a build-system change (no PyO3) |
+| Sim | Python 3.12 + numpy 2.5, drift-kick-drift leapfrog, adaptive dt (✅ M2) | Keep Sedaro's state-manager design; fix it, don't rewrite it |
+| Query parser | Rust 2021 + LALRPOP 0.23, called as a subprocess (**cached and batched** in M6.3). The Docker builder is `rust:1.99`. **Must stay ≥ 1.85**, because dependencies now use Rust's 2024 edition | Most of the speed win without a build-system change (no PyO3) |
 | API | **Flask 3** + SQLAlchemy 2 + **Pydantic v2**, gunicorn `gthread` | Respects existing code. FastAPI is a big rewrite for little product gain |
 | Storage | **Postgres 16**: `runs`, `frames`, `sweeps`; Alembic migrations | Concurrent writers, range queries, `LISTEN/NOTIFY` |
 | Jobs | **Postgres as the queue** (`SELECT … FOR UPDATE SKIP LOCKED`) + a worker process | One dependency, and queue state is transactional with run state. No Celery/Redis |
 | Live data | **Server-Sent Events** with `Last-Event-ID` resume | Data flows one way, and resume comes free. No WebSockets |
-| Frontend | React 18, Vite 5, TS 5, Radix Themes, react-plotly; native `EventSource` | Keep the existing stack; no state library |
+| Frontend | React 18, Vite 7, TS 5, React Router 7, Radix Themes, react-plotly + plotly.js 4 (titles must be `{ text }` objects); native `EventSource`. Tests: Vitest 4 + Testing Library; lint: ESLint 9 | Keep the existing stack; no state library |
 | Observability | OpenTelemetry → Jaeger (opt-in compose profile); `py-spy` flamegraphs | Evidence for the performance claims |
-| CI | GitHub Actions: python, rust, web, docker, audit jobs | Production-MR quality bar |
+| CI | GitHub Actions (checkout/setup-node/setup-uv v7): python, rust, web, docker, audit jobs. Python tools: pytest 9, ruff 0.17, pip-audit 2.10 | Production-MR quality bar |
 | Security | Non-root slim multi-stage images; `pip-audit`/`npm audit`/`cargo audit` + Dependabot | Cheap, visible wins. A full threat model is future work |
 | Clustering | Docker Compose `--scale worker=N`; Kustomize manifests on `kind` | Reviewers can run it locally. kind is first to cut |
 | Local tooling | `uv` for Python (host has 3.14: **always pin 3.12**), cargo, npm, Docker | — |
@@ -125,7 +125,7 @@ BUILT_HISTORY.md        Completed milestones: what was built, findings, evidence
 ```sh
 cp .env.example .env && docker compose up --build            # web http://localhost:3030 · api http://localhost:8000
 cd queries && cargo build --release && cargo test            # build the parser before running the sim locally
-cd app && uv run --python 3.12 --with numpy python test.py   # run from app/ (parser path is ../queries/…)
+cd app && uv run --no-project --python 3.12 --with numpy python test.py   # from app/ (parser path is ../queries/…)
 cd web && npm install && npx tsc --noEmit
 make check                                                   # lint + test + audit: every CI job except the Docker build
 make fmt                                                     # auto-format Python and Rust
@@ -147,6 +147,7 @@ the same rule as the query grammar.
 ```text
 runs    id uuid PK · status enum(queued,running,succeeded,failed,cancelled) · scenario jsonb · iterations int · seed int
         · sweep_id uuid NULL FK · error text NULL · stats jsonb NULL · traceparent text NULL · cancel_requested bool
+        · attempts int (retries after a worker crash; fail after 3)
         · created_at · started_at NULL · finished_at NULL · worker_id text NULL · heartbeat_at NULL
 frames  run_id FK · agent_id text · seq int · t_start float8 · t_end float8 · state jsonb
         PK(run_id, agent_id, seq) · INDEX(run_id, t_start)
@@ -229,7 +230,8 @@ branch `m<N>-<slug>`, and merges to `main` via a PR with green CI. Status: ☐ t
 
 | # | Milestone | Working result at the end | Depends on | Status |
 |---|---|---|---|---|
-| M3 | Runs as background jobs | `POST /runs` returns instantly; a worker runs the sim; runs live in Postgres | — | ☐ |
+| T1 | Test hardening | Every existing public behavior has a test proven to catch its breakage | — | ☐ |
+| M3 | Runs as background jobs | `POST /runs` returns instantly; a worker runs the sim; runs live in Postgres | T1 | ☐ |
 | M4 | Live data path | `curl -N /runs/{id}/stream` shows frames arriving as they're computed, for N agents | M3 | ☐ |
 | M5 | Live playback UI | **Headline feature works in the browser** | M4 | ☐ |
 | M6 | Prove performance & harden | Traces in Jaeger, before/after profiles, faster build, production-mode hardened containers | M4 | ☐ |
@@ -248,9 +250,24 @@ stable interface.
 M4 can't overlap with anything: it's where the sim and the jobs are joined, and it freezes the API that M5–M7 build on.
 
 **Cut order if behind:** M8.2 kind → M7.5 sweep UI → M7.4 compare → M7.1 stats → M4.6 cancel.
-**Never cut:** M3, M4.1–M4.5, M5, M6.1–M6.2.
+**Never cut:** T1, M3, M4.1–M4.5, M5, M6.1–M6.2.
 
 ---
+
+### T1 — Test hardening
+**In plain terms:** an audit (deliberately breaking code to see if any test notices) found behavior that could break
+silently. T1 adds a test for each gap, and every new test is proven with a mutation check before it's committed.
+**Files:** `app/tests/`, `queries/src/lib.rs` (+ a parser-binary test), `web/src/**/*.test.tsx`. No production code.
+
+| ID | Gap → test to add | Proven by breaking | Status |
+|---|---|---|---|
+| T1.1 | Timestep clamps `DT_MIN`/`DT_MAX` untested | Removing the clamp | ☐ |
+| T1.2 | Physics helpers: `propagate_position` (drift), equal-and-opposite `propagate_velocity`, `initial_state` | Changing the half-step, a sign, a default | ☐ |
+| T1.3 | Simulator engine errors: deadlock detection, "cannot produce `prev!`", tuple production, a bad query raising | Removing each check | ☐ |
+| T1.4 | Query parser output for every form: `root!`, `agent!()`, field access, nested access, tuples and the trailing-comma rule, whitespace/newlines; the binary's stdin → stdout JSON and non-zero exit on bad input | Changing each grammar rule | ☐ |
+| T1.5 | Frontend: form submit (payload sent, navigation), results page builds plots from fetched frames, `API_URL` fallback | Changing the payload, the route, the frame parsing | ☐ |
+
+**You verify:** the PR description lists every new test with the mutation that made it fail.
 
 ### M3 — Runs as background jobs
 **In plain terms:** today the browser's request waits while the whole simulation runs inside the web server, and the
@@ -402,6 +419,10 @@ Append rows; never edit old ones. The rows below are the original code's baselin
   it: what was built, what was found along the way, commits, the PR link, and how to re-verify. Move its evidence rows
   out of §11 into that entry. Delete its row from the §10 table. Update the README's results and "What changed"
   sections. Only then merge.
+- **Dependency PRs (Dependabot or manual):** merge only when **every** check is green, Docker build included. The
+  Rust job uses the latest toolchain, so only the Docker build catches a too-old pinned image. Merge toolchain/image
+  bumps first, then click "Update branch" on the others so CI re-runs on top of them. After merging, add a line to the
+  "Dependency updates" log in `BUILT_HISTORY.md`, and update §4 if a major version changed.
 - **Decisions:** a non-obvious choice gets one line in the PR description, and in §4 if it changes the stack.
 - **Stop at each milestone boundary.** Summarize what was built, how to verify it, and what's next. Wait for the
   developer's go-ahead before starting the next milestone.
@@ -412,8 +433,17 @@ Append rows; never edit old ones. The rows below are the original code's baselin
   `perf(store):`, `ci:`, `docs:`) with the *why* in the body · no dead or commented-out code · config from env vars only.
 - **Python:** type hints on new code · ruff (line 100) · `logging`, never `print` · Pydantic only at API boundaries,
   plain dicts in the sim hot path · pytest in `app/tests/`.
-- **Tests:** physics tests assert invariants with tolerances (energy/momentum drift, determinism), never exact
-  trajectories · API tests run against real Postgres · every bug fix gets a test that failed before it.
+- **Tests: every test must be proven to catch what it claims to catch.**
+  - **New behavior or bug fix → red-green.** Write the test first and run it against the code *without* the change:
+    it must **fail** (for the right reason, not an import error), then pass with the change.
+  - **Behavior that already works (guards: determinism, CORS, lockstep…) → mutation check.** Deliberately break the
+    code the test protects, run the test, see it **fail**, restore the code (`git checkout -- <file>`), see it pass.
+  - **Record the proof** in the PR description: each new test, how it was proven (red-green or mutation), and the
+    failing output line.
+  - **Comprehensive means:** happy path, every error/validation branch, boundaries (empty, min/max, off-by-one),
+    and every public function/endpoint/query form touched. Ask "what could break here that no test would notice?"
+  - Physics tests assert invariants with tolerances (energy/momentum drift, determinism), never exact trajectories.
+    API tests run against real Postgres. Tests never depend on order, network, wall clock or shared state.
 - **TypeScript:** strict, no `any` (use `unknown` + narrowing) · HTTP only via `web/src/api/` · hooks hold the logic,
   components stay ≤ ~200 lines · accessible by default (labels, keyboard, `aria-live`).
 - **Rust:** `cargo fmt`, `clippy -D warnings`, a test for every grammar change.
@@ -461,5 +491,6 @@ Append rows; never edit old ones. The rows below are the original code's baselin
 - DO NOT block a request thread on long-running work. Hand it to the worker.
 
 ## 15. Definition of done (per task)
-Builds in Docker · `make check` green (from M1) · tests for new behavior · §10 Status and §11 Evidence updated ·
-README updated when reviewer-visible · commit message explains why.
+Builds in Docker · `make check` green · tests for new behavior, each **proven** by red-green or a mutation check (§13)
+and listed in the PR · §10 Status and §11 Evidence updated · README updated when reviewer-visible · commit message
+explains why.
