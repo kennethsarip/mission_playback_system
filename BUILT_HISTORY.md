@@ -7,7 +7,7 @@ surprising along the way. The remaining plan lives in [`CLAUDE.md`](CLAUDE.md).
 ---
 
 ## M2 — Correct physics
-**Merged:** 2026-11-24 · **PR:** [#2](https://github.com/kennethsarip/sedaro-nano/pull/2) · **Branch:** `m2-correct-physics`
+**Merged:** 2026-11-24 · **PR:** [#10](https://github.com/kennethsarip/sedaro-nano/pull/10) · **Branch:** `m2-correct-physics`
 
 **In plain terms:** the simulation ran, but its answers were wrong. One body ignored the other's gravity, the clock
 jumped 100 time units per step, and energy (which physics says must stay constant) drifted 8.7 % over 17 orbits.
