@@ -1,5 +1,8 @@
 # Ports and URLs come from .env (see .env.example) so several worktrees can run stacks side by side.
 # Do not add `container_name`: it forces global names and breaks parallel stacks.
+x-db-env: &db-env
+  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-sedaro}:${POSTGRES_PASSWORD:-sedaro}@db:5432/${POSTGRES_DB:-sedaro}
+
 services:
   web:
     build: web
@@ -10,6 +13,35 @@ services:
     volumes:
       - ./web/:/web/
       - /web/node_modules/
+
+  db:
+    image: postgres:16-alpine
+    ports:
+      - '${PG_PORT:-5432}:5432'
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-sedaro}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sedaro}
+      POSTGRES_DB: ${POSTGRES_DB:-sedaro}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # One-shot: brings the schema to the latest migration, then exits. app and worker wait for it.
+  migrate:
+    build:
+      context: .
+      dockerfile: app/Dockerfile
+    command: ['alembic', 'upgrade', 'head']
+    environment:
+      <<: *db-env
+    depends_on:
+      db:
+        condition: service_healthy
+
   app:
     build:
       context: .
@@ -17,7 +49,29 @@ services:
     ports:
       - '${API_PORT:-8000}:8000'
     environment:
+      <<: *db-env
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3030}
     volumes:
       - ./app/:/app/
-      - /app/instance/
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # Runs queued simulations. Scale out with `docker compose up --scale worker=N`.
+  worker:
+    build:
+      context: .
+      dockerfile: app/Dockerfile
+    command: ['python3', '-m', 'worker']
+    environment:
+      <<: *db-env
+    volumes:
+      - ./app/:/app/
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    # SIGTERM lets the worker finish its current run; give it time before SIGKILL.
+    stop_grace_period: 60s
+
+volumes:
+  pgdata:

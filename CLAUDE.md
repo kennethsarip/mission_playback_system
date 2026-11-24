@@ -129,6 +129,7 @@ cd queries && cargo build --release && cargo test            # build the parser 
 cd app && uv run --no-project --python 3.12 --with numpy python test.py   # from app/ (parser path is ../queries/…)
 cd web && npm install && npx tsc --noEmit
 make check                                                   # lint + test + audit: every CI job except the Docker build
+make db                                                      # start the compose Postgres (make test-py does this; tests use a throwaway DB on it)
 make fmt                                                     # auto-format Python and Rust
 make up                                                      # docker compose up, recreating the node_modules volume
 ```
@@ -199,7 +200,7 @@ On connect, the server replays everything with `seq > Last-Event-ID`, then tails
 then sends `done`. Clients dedupe by `seq`.
 
 **Env vars:** `WEB_PORT`, `API_PORT`, `VITE_API_URL`, `CORS_ORIGINS`, `DATABASE_URL`, `PG_PORT`, `FRAME_BATCH_SIZE`,
-`WORKER_CONCURRENCY`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `JAEGER_UI_PORT`, `QUERY_PARSER_BIN`. All documented in `.env.example`.
+`WORKER_CONCURRENCY`, `POSTGRES_USER`/`POSTGRES_PASSWORD`/`POSTGRES_DB`, `TEST_DATABASE_URL`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `JAEGER_UI_PORT`, `QUERY_PARSER_BIN`. All documented in `.env.example`.
 
 ## 9. How the simulator works
 
@@ -231,7 +232,7 @@ branch `m<N>-<slug>`, and merges to `main` via a PR with green CI. Status: ☐ t
 
 | # | Milestone | Working result at the end | Depends on | Status |
 |---|---|---|---|---|
-| M3 | Runs as background jobs | `POST /runs` returns instantly; a worker runs the sim; runs live in Postgres | — | ☐ |
+| M3 | Runs as background jobs | `POST /runs` returns instantly; a worker runs the sim; runs live in Postgres | — | ◐ |
 | M4 | Live data path | `curl -N /runs/{id}/stream` shows frames arriving as they're computed, for N agents | M3 | ☐ |
 | M5 | Live playback UI | **Headline feature works in the browser** | M4 | ☐ |
 | M6 | Prove performance & harden | Traces in Jaeger, before/after profiles, faster build, production-mode hardened containers | M4 | ☐ |
@@ -267,7 +268,7 @@ new `app/api/`, `app/db/`, `app/migrations/`, `app/worker.py`, `app/tests/test_a
 
 | ID | What we'll do, concretely | Done when | Status |
 |---|---|---|---|
-| M3.1 | **Add Postgres.** A `db` service (`postgres:16-alpine`) in compose with a healthcheck (`pg_isready`) and a named volume. SQLAlchemy models for `runs`, `frames` and `sweeps` (§7), plus an `attempts` counter on runs for retries. An Alembic migration creates them. The app connects via `DATABASE_URL` | `alembic upgrade head` creates the tables on an empty DB | ☐ |
+| M3.1 | **Add Postgres.** A `db` service (`postgres:16-alpine`) in compose with a healthcheck (`pg_isready`) and a named volume. SQLAlchemy models for `runs`, `frames` and `sweeps` (§7), plus an `attempts` counter on runs for retries. An Alembic migration creates them. The app connects via `DATABASE_URL` | `alembic upgrade head` creates the tables on an empty DB | ✅ |
 | M3.2 | **Restructure the Flask app.** `app.py` becomes a `create_app()` factory that registers blueprints from `app/api/` (`runs.py`, `health.py`, `legacy.py`). Request bodies are validated by Pydantic models in `app/api/schemas.py`: agent IDs match the grammar, mass > 0, 1–32 agents, iterations 1–20000. Errors return the `Problem` JSON shape with field paths | Posting a bad scenario returns 422 naming the bad field | ☐ |
 | M3.3 | **Runs endpoints.** `POST /runs` inserts `status=queued` and returns 202 + `Location`. `GET /runs` lists newest first, paginated by an opaque cursor. `GET /runs/{id}` returns one run. `GET /healthz` checks the DB | Tests against a real Postgres (CI gets a Postgres service) | ☐ |
 | M3.4 | **The worker.** `python -m worker` runs as its own compose service. It loops: claim the oldest queued run with `UPDATE … WHERE id = (SELECT … FOR UPDATE SKIP LOCKED LIMIT 1)` so two workers can never take the same run. Then it marks it `running`, updates a heartbeat every 5 s, runs the simulator, writes the frames in bulk, and marks it `succeeded`, or `failed` with the error. A run whose heartbeat is > 30 s old (worker crashed) is put back in the queue, and fails after 3 attempts. Ctrl-C / SIGTERM finishes the current run cleanly | A test starts 2 workers on 10 runs: each runs exactly once. A killed worker's run is reclaimed | ☐ |

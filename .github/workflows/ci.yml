@@ -37,6 +37,19 @@ jobs:
     name: Python (ruff, pytest)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # API and job tests run against a real Postgres (same major version as docker-compose.yml).
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: sedaro
+          POSTGRES_PASSWORD: sedaro
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U sedaro" --health-interval 2s --health-timeout 3s
+          --health-retries 30
+    env:
+      TEST_DATABASE_URL: postgresql+psycopg://sedaro:sedaro@localhost:5432/postgres
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable

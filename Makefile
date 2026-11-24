@@ -1,9 +1,15 @@
 # One entry point for local checks. `make check` runs every CI job except the Docker build (`make build`).
 # Python runs through uv pinned to 3.12 (matches the container), so no virtualenv setup is needed.
 
+# Ports and credentials come from .env when present (same values docker compose uses).
+-include .env
+PG_PORT ?= 5432
+POSTGRES_USER ?= sedaro
+POSTGRES_PASSWORD ?= sedaro
+
 PY := uv run --quiet --no-project --python 3.12 --with-requirements requirements.txt --with-requirements requirements-dev.txt
 
-.PHONY: check lint test audit build up down fmt lint-py lint-rust lint-web test-py test-rust test-web parser
+.PHONY: check lint test audit build up down fmt lint-py lint-rust lint-web test-py test-rust test-web parser db
 
 check: lint test audit
 
@@ -26,8 +32,16 @@ parser:
 test-rust:
 	cd queries && cargo test
 
-test-py: parser
-	cd app && $(PY) pytest
+# Python tests run against a real Postgres. Each pytest session creates (and drops) its own throwaway
+# database on this server, so it never touches dev data. CI provides the server as a service
+# container and sets TEST_DATABASE_URL; locally `make db` starts the compose one.
+TEST_DATABASE_URL ?= postgresql+psycopg://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@localhost:$(PG_PORT)/postgres
+
+db:
+	docker compose up -d --wait db
+
+test-py: parser $(if $(CI),,db)
+	cd app && TEST_DATABASE_URL=$(TEST_DATABASE_URL) $(PY) pytest
 
 test-web:
 	cd web && npm test
