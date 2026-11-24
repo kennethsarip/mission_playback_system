@@ -373,16 +373,41 @@ Every number claimed in the README must appear here with its command. Append row
 
 ## 14. Do NOT
 
-- Push to or PR `sedaro/recruiting`, make the repo public, or commit `.env` or secrets.
-- Start the next milestone without the developer's go-ahead, or skip updating §10/§11/README.
-- Add markdown files. Docs live in this file and README only.
-- Rewrite the sim engine or replace the query language. Extend and fix it.
-- Store a run as one blob, load a whole run into API memory, or poll from the browser on a timer.
-- Add FastAPI, Celery/Redis, WebSockets, PyO3 or a frontend state library.
-- Hardcode hosts, ports or `container_name`. Ship `--debug` or root containers (after M6.5).
-- Introduce nondeterminism (unseeded random, wall-clock time in sim logic).
-- Polish visuals before live playback works end-to-end (M5).
-- Claim a command or test passes without running it. Report failures verbatim.
+**Project-specific**
+- DO NOT push to or PR `sedaro/recruiting`, or make the repo public.
+- DO NOT commit `.env`, secrets, credentials or tokens.
+- DO NOT start the next milestone without the developer's go-ahead.
+- DO NOT finish a task without updating §10 Status, §11 Evidence and the README where relevant.
+- DO NOT add markdown files. Docs live in this file and README only.
+- DO NOT rewrite the sim engine or replace the query language. Extend and fix them.
+- DO NOT store a run as one blob, load a whole run into API memory, or poll from the browser on a timer.
+- DO NOT add FastAPI, Celery/Redis, WebSockets, PyO3 or a frontend state library.
+- DO NOT hardcode hosts, ports or `container_name`.
+- DO NOT ship `--debug` or root containers (after M6.5).
+- DO NOT introduce nondeterminism (unseeded random, wall-clock time in sim logic).
+- DO NOT polish visuals before live playback works end-to-end (M5).
+- DO NOT claim a command or test passes without running it.
+- DO NOT paraphrase, soften or hide failures. Report them verbatim.
+
+**General engineering**
+- DO NOT commit directly to `main`, force-push shared branches, or rewrite published history.
+- DO NOT merge with failing CI, or skip/disable/weaken a test or lint rule to make it pass.
+- DO NOT mix unrelated changes in one commit or PR (refactors, formatting and features stay separate).
+- DO NOT leave dead code, commented-out code, debug prints or stray TODOs without an owner and a reason.
+- DO NOT swallow exceptions (bare `except:`, empty `catch`). Handle them, or let them propagate with context.
+- DO NOT trust input across a boundary (HTTP, env, files, subprocess output). Validate it.
+- DO NOT build SQL, shell commands or HTML by string concatenation with untrusted values. Parameterize and escape.
+- DO NOT log secrets, tokens or full request bodies with personal data.
+- DO NOT add a dependency without checking its maintenance, licence and audit status, and pinning it in a lockfile.
+- DO NOT optimise without a measurement before and after.
+- DO NOT duplicate logic or constants. Give each a single source of truth.
+- DO NOT write functions that both compute and perform I/O when they can be split. Keep the core pure and testable.
+- DO NOT use `any`, untyped public functions, or mutable global state in new code.
+- DO NOT write tests that depend on test order, the network, the wall clock or shared mutable state.
+- DO NOT change a public API or DB schema without updating the contract (§8), a migration and the callers together.
+- DO NOT edit an applied migration. Add a new one.
+- DO NOT leave resources open (DB connections, files, subprocesses). Use context managers or `finally`.
+- DO NOT block a request thread on long-running work. Hand it to the worker.
 
 ## 15. Definition of done (per task)
 Builds in Docker · `make check` green (from M1) · tests for new behavior · §10 Status and §11 Evidence updated ·
