@@ -10,6 +10,7 @@ from flask_cors import CORS
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from modsim import initial_state
 from simulator import Simulator
 from store import QRangeStore
 
@@ -62,17 +63,8 @@ def get_data():
 
 @app.post("/simulation")
 def simulate():
-    # Get data from request in this form
-    # init = {
-    #     "Body1": {"x": 0, "y": 0.1, "vx": 0.1, "vy": 0},
-    #     "Body2": {"x": 0, "y": 1, "vx": 1, "vy": 0},
-    # }
-
-    # Define time and timeStep for each agent
-    init: dict = request.json
-    for key in init.keys():
-        init[key]["time"] = 0
-        init[key]["timeStep"] = 0.01
+    # Request body: {agentId: {position: {x, y, z}, velocity: {x, y, z}, mass}}
+    init = initial_state(request.json)
 
     # Create store and simulator
     t = datetime.now()

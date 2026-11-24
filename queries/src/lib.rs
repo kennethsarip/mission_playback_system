@@ -32,4 +32,16 @@ mod tests {
 
         assert_eq!(output, expected_output);
     }
+
+    #[test]
+    fn identifiers_are_letters_then_alphanumerics() {
+        let parser = grammar::QueryParser::new();
+        for ok in ["position", "Body1", "agent!(Body2).position"] {
+            assert!(parser.parse(ok).is_ok(), "should parse: {ok}");
+        }
+        // `A-z` in the old character class also matched [ \ ] ^ _ and the backtick.
+        for bad in ["agent!(Body_1)", "pos_ition", "agent!(Body^1)", "x`y"] {
+            assert!(parser.parse(bad).is_err(), "should reject: {bad}");
+        }
+    }
 }
