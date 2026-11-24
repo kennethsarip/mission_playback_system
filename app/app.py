@@ -1,85 +1,32 @@
-# HTTP SERVER
+"""Flask application factory. `flask run` and the tests call `create_app()`."""
 
-import json
 import logging
 import os
-from datetime import datetime
 
-from flask import Flask, Response, request
+from flask import Flask
 from flask_cors import CORS
-from flask_sqlalchemy import SQLAlchemy
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from modsim import initial_state
-from simulator import Simulator
-from store import QRangeStore
+from api import close_db_session, health, legacy, runs
+from api.errors import register_error_handlers
+from db import make_engine, make_session_factory
 
 
-class Base(DeclarativeBase):
-    pass
+def create_app(database_url: str | None = None) -> Flask:
+    logging.basicConfig(level=logging.INFO)
+    app = Flask(__name__)
 
+    origins = [
+        o.strip() for o in os.environ.get("CORS_ORIGINS", "http://localhost:3030").split(",")
+    ]
+    # Location is exposed so the browser can follow POST /runs to the new run.
+    CORS(app, origins=origins, expose_headers=["Location"])
 
-############################## Application Configuration ##############################
+    engine = make_engine(database_url)
+    app.extensions["db_engine"] = engine
+    app.extensions["db_sessions"] = make_session_factory(engine)
+    app.teardown_appcontext(close_db_session)
 
-app = Flask(__name__)
-CORS_ORIGINS = [
-    o.strip() for o in os.environ.get("CORS_ORIGINS", "http://localhost:3030").split(",")
-]
-CORS(app, origins=CORS_ORIGINS)
-
-db = SQLAlchemy(model_class=Base)
-app.config["SQLALCHEMY_DATABASE_URI"] = os.environ.get("DATABASE_URL", "sqlite:///database.db")
-db.init_app(app)
-
-logging.basicConfig(level=logging.INFO)
-
-############################## Database Models ##############################
-
-
-class Simulation(db.Model):
-    id: Mapped[int] = mapped_column(primary_key=True)
-    data: Mapped[str]
-
-
-with app.app_context():
-    db.create_all()
-
-
-############################## API Endpoints ##############################
-
-
-@app.get("/")
-def health():
-    return "<p>Sedaro Nano API - running!</p>"
-
-
-@app.get("/simulation")
-def get_data():
-    # Get most recent simulation from database
-    simulation: Simulation = Simulation.query.order_by(Simulation.id.desc()).first()
-    # Stored as a JSON string; serve it with a JSON content type so clients can parse it.
-    return Response(simulation.data, mimetype="application/json") if simulation else []
-
-
-@app.post("/simulation")
-def simulate():
-    # Request body: {agentId: {position: {x, y, z}, velocity: {x, y, z}, mass}}
-    init = initial_state(request.json)
-
-    # Create store and simulator
-    t = datetime.now()
-    store = QRangeStore()
-    simulator = Simulator(store=store, init=init)
-    logging.info(f"Time to Build: {datetime.now() - t}")
-
-    # Run simulation
-    t = datetime.now()
-    simulator.simulate()
-    logging.info(f"Time to Simulate: {datetime.now() - t}")
-
-    # Save data to database
-    simulation = Simulation(data=json.dumps(store.store))
-    db.session.add(simulation)
-    db.session.commit()
-
-    return store.store
+    register_error_handlers(app)
+    for blueprint in (health.bp, runs.bp, legacy.bp):
+        app.register_blueprint(blueprint)
+    return app

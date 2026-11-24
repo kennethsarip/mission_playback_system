@@ -38,3 +38,14 @@ def test_post_then_get_simulation_round_trips_frames(client):
 def test_cors_allows_configured_origin(client):
     resp = client.get("/simulation", headers={"Origin": "http://localhost:3030"})
     assert resp.headers.get("Access-Control-Allow-Origin") == "http://localhost:3030"
+
+
+def test_get_returns_the_latest_simulation(client):
+    client.post("/simulation", json=DEFAULT_REQUEST)
+    heavier = {**DEFAULT_REQUEST, "Body2": {**DEFAULT_REQUEST["Body2"], "mass": 0.5}}
+    latest = client.post("/simulation", json=heavier).get_json()
+    assert client.get("/simulation").get_json() == latest
+
+
+def test_get_before_any_simulation_is_empty(client):
+    assert client.get("/simulation").get_json() == []
