@@ -368,6 +368,8 @@ Every number claimed in the README must appear here with its command. Append row
   components stay ≤ ~200 lines · accessible by default (labels, keyboard, `aria-live`).
 - **Rust:** `cargo fmt`, `clippy -D warnings`, a test for every grammar change.
 - **Git:** `origin` = private `kennethsarip/sedaro-nano`. `upstream` = `sedaro/recruiting`, whose push URL is disabled.
+  `gh` defaults to `kennethsarip/sedaro-nano` (`gh repo set-default`); still pass `--repo kennethsarip/sedaro-nano` on
+  `gh pr …` commands, because with two remotes `gh` can otherwise target Sedaro's repo.
 
 ## 14. Do NOT
 
