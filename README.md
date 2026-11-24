@@ -24,35 +24,27 @@ docker compose up --build        # web http://localhost:3030 · api http://local
 ⏳ Observability (`--profile obs`), scaling workers, and kind/Kustomize instructions.
 
 ## What changed and why
-Each subsection is maintained by the workstream that did the work.
+Each subsection is updated as its milestone lands (see the plan in [`CLAUDE.md`](CLAUDE.md) §10).
 
-<!-- WS-A:readme:start -->
 ### Simulation correctness & performance
 - **Before:** Body1 ignored gravity, the timestep was stuck at 100, Body2's orbit radius swung 0.98–142 (should be ~60), and a run got quadratically slower with length (5,000 iterations: 1.78 s).
 - **After:** ⏳
 - **Why it matters:** a live playback of wrong physics is worse than no playback.
-<!-- WS-A:readme:end -->
 
-<!-- WS-B:readme:start -->
 ### Data & background jobs
 - **Before:** each run executed inside the HTTP request and was saved as one JSON string in one SQLite row. Only the latest run could be retrieved.
 - **After:** ⏳
 - **Why it matters:** runs survive restarts, scale across workers, and can be queried by time range.
-<!-- WS-B:readme:end -->
 
-<!-- WS-C:readme:start -->
 ### Platform: CI, observability, security, deployment
 - **Before:** no CI, no tests beyond doctests, a debug server running as root, and only two timing log lines.
 - **After:** ⏳
 - **Why it matters:** this is the production-MR quality bar, and performance claims are backed by traces and profiles.
-<!-- WS-C:readme:end -->
 
-<!-- WS-D:readme:start -->
 ### Frontend: scenario builder & live playback
 - **Before:** a hardcoded two-body form, with results visible only after the run finished.
 - **After:** ⏳
 - **Why it matters:** this mirrors Sedaro's Dashboards, a shared clock over streaming time-series data.
-<!-- WS-D:readme:end -->
 
 ## Key design decisions
 - **One headline feature, four layers.** Every change serves live playback, instead of scattered improvements. That keeps it cohesive and gives depth where it matters (data/jobs and platform).
@@ -72,11 +64,11 @@ Each subsection is maintained by the workstream that did the work.
 | Time until first data visible in the UI | after the whole run | ⏳ |
 | Known-vulnerable dependencies (`npm audit`, `pip-audit`) | 24 npm (2 critical, 14 high) + 3 Python | ⏳ |
 
-Commands for every number are in the workstream briefs' *Evidence* sections.
+Every number links back to a command in the evidence log ([`CLAUDE.md`](CLAUDE.md) §11).
 
 ## What I'd do with more time ⏳
 
 ## Tools & AI usage ⏳
-Built with Claude Code: four parallel sessions, one per workstream, each in its own git worktree. Shared rules live
-in [`CLAUDE.md`](CLAUDE.md). Each session's task list, dependencies and interfaces live in
-[`docs/workstreams/`](docs/workstreams/). ⏳ What worked, and what I reviewed or changed by hand.
+Built with Claude Code. [`CLAUDE.md`](CLAUDE.md) is the build guide the agent works from: the architecture, the
+milestone plan with live status, and the rules. Milestones were built one at a time, with a second git worktree
+session only where two milestones touch disjoint files. ⏳ What worked, and what I reviewed or changed by hand.

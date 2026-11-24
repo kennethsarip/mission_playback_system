@@ -1,38 +1,27 @@
 #!/usr/bin/env bash
-# Create a git worktree for one workstream, with its own branch, ports, and compose project.
-#   usage: scripts/worktree.sh <a|b|c|d> <topic>      e.g. scripts/worktree.sh b runs-api
-# Port plan is documented in CLAUDE.md §2.
+# Create a second worktree for a parallel milestone (CLAUDE.md §12, e.g. M6 alongside M5).
+#   usage: scripts/worktree.sh <slot 1-4> <branch>      e.g. scripts/worktree.sh 1 m6-observability
+# Each slot gets its own ports and compose project so its stack can run next to main's (3030/8000).
 set -euo pipefail
 
-ws="${1:?workstream letter a|b|c|d required}"
-topic="${2:?topic required (kebab-case)}"
-
-case "$ws" in
-  a) offset=1 ;; b) offset=2 ;; c) offset=3 ;; d) offset=4 ;;
-  *) echo "unknown workstream '$ws' (expected a|b|c|d)" >&2; exit 1 ;;
-esac
+slot="${1:?slot 1-4 required}"
+branch="${2:?branch name required (e.g. m6-observability)}"
+[[ "$slot" =~ ^[1-4]$ ]] || { echo "slot must be 1-4" >&2; exit 1; }
 
 repo_root="$(git rev-parse --show-toplevel)"
-wt_root="$(dirname "$repo_root")/$(basename "$repo_root")-wt"
-wt_path="$wt_root/ws-$ws"
-branch="ws-$ws/$topic"
+wt_path="$(dirname "$repo_root")/$(basename "$repo_root")-wt/$branch"
+[[ -e "$wt_path" ]] && { echo "already exists: $wt_path (remove: git worktree remove $wt_path)" >&2; exit 1; }
 
-if [[ -e "$wt_path" ]]; then
-  echo "worktree already exists: $wt_path (remove with: git worktree remove $wt_path)" >&2
-  exit 1
-fi
-
-mkdir -p "$wt_root"
+mkdir -p "$(dirname "$wt_path")"
 git -C "$repo_root" worktree add -b "$branch" "$wt_path" main
 
-web_port=$((3030 + offset))
-api_port=$((8000 + offset))
+web_port=$((3030 + slot)); api_port=$((8000 + slot))
 cat > "$wt_path/.env" <<EOF
-COMPOSE_PROJECT_NAME=sedaro-nano-ws-$ws
+COMPOSE_PROJECT_NAME=sedaro-nano-$slot
 WEB_PORT=$web_port
 API_PORT=$api_port
-JAEGER_UI_PORT=$((16686 + offset))
-PG_PORT=$((5432 + offset))
+PG_PORT=$((5432 + slot))
+JAEGER_UI_PORT=$((16686 + slot))
 VITE_API_URL=http://localhost:$api_port
 CORS_ORIGINS=http://localhost:$web_port
 EOF
@@ -40,7 +29,6 @@ EOF
 cat <<EOF
 Worktree ready: $wt_path  (branch $branch)
   web http://localhost:$web_port   api http://localhost:$api_port
-Next:
-  cd $wt_path && claude
-  First prompt: "Read docs/workstreams/WS-$(echo "$ws" | tr a-z A-Z)-*.md and start Phase 1."
+Next: code "$wt_path"   then run \`claude\` in its terminal and name the milestone to build (CLAUDE.md §10).
+Remove when merged: git worktree remove "$wt_path" && git branch -d $branch
 EOF
