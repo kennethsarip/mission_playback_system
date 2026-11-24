@@ -48,6 +48,44 @@ PR already says.
 
 # Milestones
 
+## T1 — Test hardening
+**Merged:** 2026-11-24 · **PR:** [#13](https://github.com/kennethsarip/sedaro-nano/pull/13)
+
+A mutation audit (deliberately breaking code to see whether any test notices) found behavior that could break
+silently. Every public behavior now has a test, and every new test is proven to fail when its behavior breaks.
+
+### What changed
+- **T1.1–T1.2 Physics helpers:** timestep clamps and formula. The drift averages old and new velocity. The kick uses
+  half-step positions, pulls toward the other body, and is equal and opposite. `initial_state` doesn't mutate its
+  input. The default momentum is ~0.
+- **T1.3 Engine:** dependency-ordered execution, deadlock detection, rejected `prev!`/tuple production, nested field
+  production, the initial frame, and `parse_query` raising on bad input. The tests swap in custom agents with
+  `monkeypatch`, so the engine is tested on its own.
+- **T1.4 Parser:** every query form serializes to the AST the simulator reads, plus comma rules, whitespace and
+  malformed input. A test runs the real binary: JSON on stdout, non-zero exit on a parse error.
+- **T1.5 Frontend:** the form's POST payload and navigation, the results page's plot data and table, and the
+  `API_URL` fallback. Plotly is stubbed, since jsdom has no WebGL.
+- **`scripts/mutate.py`:** the mutation harness, so any test's proof can be re-run. **CI:** every job times out
+  after 15 minutes.
+
+### Found along the way
+- **Two existing M2 guard tests (lockstep, determinism) pass on the old code by design:** the old code already had
+  those properties. Proven instead by mutation. Hence the two-part rule in `CLAUDE.md` §13.
+- **False MISSED from stale bytecode:** two same-length mutations within one second reused Python's cached `.pyc`
+  (keyed on 1 s mtime + size). The harness now clears caches and disables bytecode writes.
+- **A removed deadlock check makes its test hang, not fail.** Hence the CI job timeouts.
+- **Testing Library wasn't unmounting between tests** (it needs Vitest globals), so output leaked across tests.
+  `test-setup.ts` now calls `cleanup` explicitly.
+
+### Evidence
+| Date | Metric | Command | Before | After |
+|---|---|---|---|---|
+| 2026-11-24 | Tests (pytest / cargo / vitest) | `make test` | 14 / 2 / 1 | **32 / 9 / 9** |
+| 2026-11-24 | Mutations caught (Python / Rust / web) | `python3 scripts/mutate.py <list in PR #13>` | — | **17/17 · 9/9 · 11/11** |
+| 2026-11-24 | Pre-M2 physics vs the M2 physics suite | M2 tests run on `d97b281` with name aliases | — | 7 of 9 fail (2 are guards, mutation-proven) |
+
+**Re-verify:** `make test`, then re-run the PR #13 mutation list with `scripts/mutate.py`.
+
 ## M2 — Correct physics
 **Merged:** 2026-11-24 · **PR:** [#10](https://github.com/kennethsarip/sedaro-nano/pull/10)
 

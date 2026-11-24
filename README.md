@@ -48,7 +48,9 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
 - **After (so far):**
   - Every push and PR runs lint, tests, a dependency audit and a Docker build in GitHub Actions. `make check` runs the same checks locally.
   - Dependencies are at **0 known vulnerabilities**. That took major upgrades (Vite 7, React Router 7, Plotly 4), plus a fix for chart titles that Plotly 3+ would otherwise have silently dropped.
-  - Dependabot keeps all five ecosystems current. ⏳ Tracing, hardened containers, clustering.
+  - Dependabot keeps all five ecosystems current.
+  - Every test is proven to catch what it claims: written to fail first, or checked by deliberately breaking the code it guards (`scripts/mutate.py`).
+  - ⏳ Tracing, hardened containers, clustering.
 - **Why it matters:** this is the production-MR quality bar, and performance claims are backed by traces and profiles.
 
 ### Frontend: scenario builder & live playback
@@ -73,6 +75,7 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
 | Earth–Moon separation over 17 orbits (a stable ellipse is 61–67) | 0.98 – 142 | **61.07 – 66.59** |
 | Max energy error over 17 orbits | 8.7 % | **0.00087 %** |
 | Time until first data visible in the UI | after the whole run | ⏳ |
+| Automated tests, each proven to fail when its behavior breaks | 4 pytest + 1 cargo (doctests) | **50** (32 pytest, 9 cargo, 9 vitest) |
 | Known-vulnerable dependencies (`npm audit`, `pip-audit`, `cargo audit`) | 24 npm (2 critical, 14 high) + 3 Python | **0** |
 
 Every number links back to a command in [`BUILT_HISTORY.md`](BUILT_HISTORY.md) (completed milestones) or [`CLAUDE.md`](CLAUDE.md) §11 (original-code baseline).
