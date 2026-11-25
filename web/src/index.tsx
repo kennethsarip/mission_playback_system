@@ -3,6 +3,7 @@ import '@radix-ui/themes/styles.css';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { createBrowserRouter, RouterProvider } from 'react-router-dom';
+import PlaybackPage from 'pages/PlaybackPage';
 import ScenarioBuilderPage from 'pages/ScenarioBuilderPage';
 import { Routes } from 'routes';
 import './index.css';
@@ -10,6 +11,7 @@ import NotFound from './NotFound';
 
 const router = createBrowserRouter([
   { path: Routes.BUILDER, element: <ScenarioBuilderPage />, errorElement: <NotFound /> },
+  { path: Routes.RUN, element: <PlaybackPage /> },
 ]);
 
 const root = ReactDOM.createRoot(document.getElementById('root')!);
