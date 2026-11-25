@@ -31,6 +31,7 @@ from db import make_engine
 from db.models import Frame, Run, RunStatus, run_status
 from db.notify import notify
 from modsim import initial_state
+from settings import FRAME_BATCH_SIZE_DEFAULT, frame_batch_size
 from simulator import OnFrame, Simulator
 from store import QRangeStore
 
@@ -40,7 +41,6 @@ HEARTBEAT_SECONDS = 5.0
 STALE_AFTER_SECONDS = 30.0
 MAX_ATTEMPTS = 3
 POLL_SECONDS = 1.0
-FRAME_BATCH_SIZE = 100  # steps per batch (each step = one frame per agent)
 
 
 class RunLost(Exception):
@@ -174,7 +174,7 @@ class Worker:
         stale_after_seconds: float = STALE_AFTER_SECONDS,
         max_attempts: int = MAX_ATTEMPTS,
         poll_seconds: float = POLL_SECONDS,
-        batch_steps: int = FRAME_BATCH_SIZE,
+        batch_steps: int = FRAME_BATCH_SIZE_DEFAULT,
     ):
         self.engine = engine
         self.worker_id = worker_id
@@ -360,10 +360,7 @@ def main() -> None:
     # look like the owner of runs its previous incarnation claimed.
     worker_id = f"{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
     engine = make_engine()
-    batch_steps = int(os.environ.get("FRAME_BATCH_SIZE", FRAME_BATCH_SIZE))
-    if batch_steps < 1:
-        raise ValueError(f"FRAME_BATCH_SIZE must be >= 1, got {batch_steps}")
-    worker = Worker(engine, worker_id, batch_steps=batch_steps)
+    worker = Worker(engine, worker_id, batch_steps=frame_batch_size())
     install_signal_handlers(worker)
     log.info("worker %s waiting for runs", worker_id)
     try:
