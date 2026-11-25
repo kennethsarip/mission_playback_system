@@ -9,6 +9,8 @@ from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from db.models import Frame, Run, RunStatus, Sweep
+from modsim import DEFAULT_SCENARIO
+from worker import Worker
 
 BODY = {"position": {"x": 1, "y": 0, "z": 0}, "velocity": {"x": 0, "y": 1, "z": 0}, "mass": 1}
 SCENARIO = {"agents": {"Moon": BODY, "Earth": BODY}}
@@ -92,6 +94,19 @@ def test_get_run_returns_the_full_run(client):
     assert run["id"] == run_id
     assert run["scenario"] == SCENARIO
     assert run["error"] is None and run["stats"] is None
+
+
+def test_get_run_returns_the_stats_of_a_finished_run(client, engine):
+    agents = {"Earth": DEFAULT_SCENARIO["Body1"], "Moon": DEFAULT_SCENARIO["Body2"]}
+    body = {"scenario": {"agents": agents}, "iterations": 3}
+    run_id = client.post("/runs", json=body).get_json()["id"]
+    Worker(engine, "w1").run_once()
+    stats = client.get(f"/runs/{run_id}").get_json()["stats"]
+    assert set(stats) == {"energy_drift_rel", "closest_approach"}
+    assert isinstance(stats["energy_drift_rel"], float)
+    closest = stats["closest_approach"]
+    assert closest["agents"] == ["Earth", "Moon"]
+    assert closest["distance"] > 0 and closest["t"] >= 0
 
 
 def add_frames(engine: Engine, run_id: uuid.UUID, n: int) -> None:

@@ -74,6 +74,9 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
     flushes every 100 steps.
   - Runs can be cancelled (partial results are kept). Past runs can be paged by time range and thinned for
     long runs (`GET /runs/{id}/frames`).
+  - Each finished run carries **quality stats**: its energy drift (how far total energy wandered, i.e. how
+    accurate the integration was) and its closest approach between any two bodies. The worker accumulates them
+    as it streams, so the run is never read back to compute them.
 - **Why it matters:** runs survive restarts, scale across workers, and can be queried by time range.
 
 ### Platform: CI, observability, security, deployment
