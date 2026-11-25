@@ -49,7 +49,7 @@ PR already says.
 # Milestones
 
 ## M5 — Live playback UI
-**Merged:** 2026-11-24 · **PR:** [#16](https://github.com/kennethsarip/sedaro-nano/pull/16)
+**Merged:** 2026-11-24 · **PR:** [#17](https://github.com/kennethsarip/sedaro-nano/pull/17)
 
 The UI was a hardcoded two-body form whose plot appeared only after the run finished. Now you build a 1–32-agent
 scenario (or start from a preset), press Run, and watch the orbits draw themselves as frames stream in, under one
