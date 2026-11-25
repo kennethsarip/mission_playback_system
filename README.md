@@ -114,6 +114,8 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
   fetches just that window from `/frames`, and long runs load a thinned overview first.
 - **Run history** (`/runs`): every run, newest first, paged with the API's cursors. It shows status, bodies, created
   time, iterations and the energy drift, with high drift flagged, and links each run to its playback.
+- **Compare** (`/compare?a=…&b=…`, or tick two runs in the history): both runs on one playback clock, at the same
+  simulation time whatever their step sizes, with run B drawn dashed over run A.
 - **How:** frames go into per-agent typed arrays indexed by step, outside React state. Writes by step can't
   duplicate, and a burst of batches costs one render per screen refresh. Paths are thinned to ≤ 1,500 points per body.
   With 8 bodies × 5,000 steps the page holds ~57 fps (headless Chrome, software WebGL).

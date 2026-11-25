@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Frame } from 'api/types';
 import { RunBuffer } from './runBuffer';
 import {
+  unionBounds,
   cubeRanges,
   distancesFromBarycentre,
   path,
@@ -91,5 +92,19 @@ describe('series', () => {
     expect(ranges?.map(([lo, hi]) => hi - lo)).toEqual([10.5, 10.5, 10.5]);
     expect(ranges?.[0]).toEqual([-0.25, 10.25]);
     expect(cubeRanges({ min: [1, 1, 1], max: [1, 1, 1] })?.[0][1]).toBeGreaterThan(1);
+  });
+});
+
+describe('unionBounds', () => {
+  const box = (min: [number, number, number], max: [number, number, number]) => ({ min, max });
+
+  it('takes the smallest minimum and the largest maximum on each axis', () => {
+    expect(unionBounds([box([0, -5, 1], [2, 0, 3]), box([-1, 0, 2], [1, 4, 9])])).toEqual(box([-1, -5, 1], [2, 4, 9]));
+  });
+
+  it('ignores runs with no positions yet', () => {
+    expect(unionBounds([null, box([0, 0, 0], [1, 1, 1]), null])).toEqual(box([0, 0, 0], [1, 1, 1]));
+    expect(unionBounds([null, null])).toBeNull();
+    expect(unionBounds([])).toBeNull();
   });
 });
