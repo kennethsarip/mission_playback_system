@@ -2,22 +2,29 @@
 
 `POST /sweeps` validates everything first, every derived scenario included, then creates the sweep
 and all its runs in one transaction: either every run is queued or none is.
+
+`GET /sweeps/{id}/stream` follows a whole sweep over one connection, so a page can watch 20 runs
+without 20 streams. It LISTENs on every run's channel and re-reads the runs when one changes.
 """
 
 import copy
 import uuid
+from collections.abc import Iterator
 from typing import Any
 
-from flask import Blueprint, abort, request
+import psycopg
+from flask import Blueprint, Response, abort, current_app, request
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import Engine, select
+from sqlalchemy.orm import Session
 
 from api import db_session
 from api.errors import Problem, validation_details, validation_problem
 from api.runs import NO_PROGRESS, progress_by_run, run_summary
 from api.schemas import Scenario, SweepCreate, numeric_fields
+from api.stream import FINISHED, sse
 from db.models import Run, Sweep
-from db.notify import notify_queued
+from db.notify import listen_url, notify_queued, run_channel
 from telemetry import current_traceparent
 
 bp = Blueprint("sweeps", __name__)
@@ -112,21 +119,72 @@ def create_sweep():
     )
 
 
-@bp.get("/sweeps/<uuid:sweep_id>")
-def get_sweep(sweep_id: uuid.UUID):
-    session = db_session()
-    sweep = session.get(Sweep, sweep_id)
-    if sweep is None:
-        abort(404)
+def sweep_summaries(session: Session, sweep: Sweep) -> list[dict[str, Any]]:
+    """The sweep's runs as RunSummary, in `values` order: runs[i] used values[i]."""
     runs = list(session.scalars(select(Run).where(Run.sweep_id == sweep.id)))
     # The runs share one created_at (one transaction), so order them by the value each one got.
     keys = sweep.param_path.split(".")
     position = {value: i for i, value in enumerate(sweep.values)}
     runs.sort(key=lambda r: position[get_param(r.scenario, keys)])
     progress = progress_by_run(session, [r.id for r in runs])
+    return [run_summary(r, progress.get(r.id, NO_PROGRESS)) for r in runs]
+
+
+@bp.get("/sweeps/<uuid:sweep_id>")
+def get_sweep(sweep_id: uuid.UUID):
+    session = db_session()
+    sweep = session.get(Sweep, sweep_id)
+    if sweep is None:
+        abort(404)
     return {
         "id": str(sweep.id),
         "param_path": sweep.param_path,
         "values": sweep.values,
-        "runs": [run_summary(r, progress.get(r.id, NO_PROGRESS)) for r in runs],
+        "runs": sweep_summaries(session, sweep),
     }
+
+
+FINISHED_VALUES = {s.value for s in FINISHED}
+
+
+def sweep_events(
+    engine: Engine, listen_url: str, sweep_id: uuid.UUID, keepalive_seconds: float
+) -> Iterator[str]:
+    """`runs` on connect and whenever a run's status changes, then `done` once all are finished.
+
+    Frame batches notify the same channels: they wake the loop, but send nothing unless a status
+    changed. Pending notifications are drained in one go, so a burst costs one re-read.
+    """
+    with psycopg.connect(listen_url, autocommit=True, connect_timeout=5) as listener:
+        with Session(engine) as session:
+            run_ids = session.scalars(select(Run.id).where(Run.sweep_id == sweep_id)).all()
+        # LISTEN before the first read, so a change in between still wakes the loop.
+        for run_id in run_ids:
+            listener.execute(f"LISTEN {run_channel(run_id)}")
+        sent: list[tuple[str, str]] | None = None
+        while True:
+            with Session(engine) as session:
+                runs = sweep_summaries(session, session.get_one(Sweep, sweep_id))
+            state = [(r["id"], r["status"]) for r in runs]
+            if state != sent:
+                sent = state
+                yield sse("runs", {"runs": runs})
+            if all(status in FINISHED_VALUES for _, status in state):
+                yield sse("done", {})
+                return
+            if list(listener.notifies(timeout=keepalive_seconds, stop_after=1)):
+                list(listener.notifies(timeout=0))  # drain the rest of a burst
+            else:
+                yield ": keepalive\n\n"
+
+
+@bp.get("/sweeps/<uuid:sweep_id>/stream")
+def stream_sweep(sweep_id: uuid.UUID):
+    if db_session().get(Sweep, sweep_id) is None:
+        abort(404)
+    engine: Engine = current_app.extensions["db_engine"]
+    body = sweep_events(
+        engine, listen_url(engine), sweep_id, current_app.config["SSE_KEEPALIVE_SECONDS"]
+    )
+    headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+    return Response(body, mimetype="text/event-stream", headers=headers)
