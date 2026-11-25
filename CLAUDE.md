@@ -130,7 +130,7 @@ BUILT_HISTORY.md        Merged milestones + dependency updates: decisions, findi
 ```sh
 cp .env.example .env && docker compose up --build            # web http://localhost:3030 · api http://localhost:8000
 cd queries && cargo build --release && cargo test            # build the parser before running the sim locally
-cd app && uv run --no-project --python 3.12 --with numpy python test.py   # from app/ (parser path is ../queries/…)
+cd app && uv run --no-project --python 3.12 python test.py   # from app/ (parser path is ../queries/…)
 cd web && npm install && npx tsc --noEmit
 make check                                                   # lint + test + audit: every CI job except the Docker build
 make db                                                      # start the compose Postgres (make test-py does this; tests use a throwaway DB on it)
