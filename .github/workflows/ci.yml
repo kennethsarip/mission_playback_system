@@ -95,9 +95,10 @@ jobs:
       - run: make audit
 
   docker:
-    name: Docker images build
+    name: Docker images build (non-root)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - run: docker compose build
+      - run: make check-images   # every image we build must declare a non-root USER

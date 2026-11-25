@@ -71,7 +71,7 @@ the playback clock lets users control time · tracing and profiles *prove* the s
 | Perf | `QRangeStore.__getitem__` scans every record | 500 / 2000 / 5000 iterations: 0.03 / 0.31 / **1.78 s** (quadratic) | ✅ M4.2 |
 | Perf | `parse_query` spawns one subprocess per query | 20 spawns for 2 bodies (~0.09 s warm), grows with agent count | ✅ M6.3 |
 | Backend | Whole run runs inside the request; saved as one JSON string in one SQLite row; only the latest run is retrievable | `app/app.py` | ✅ M3, M4 |
-| Platform | No CI, no lint, no tests beyond doctests (which run on import); `flask run --debug` as root | `app/Dockerfile`, `app/store.py` | CI/lint/tests ✅ M1 · containers M6 |
+| Platform | No CI, no lint, no tests beyond doctests (which run on import); `flask run --debug` as root | `app/Dockerfile`, `app/store.py` | CI/lint/tests ✅ M1 · containers ✅ M6.5 |
 | Security | 24 known-vulnerable npm packages (2 critical, 14 high) + 3 advisories in `flask-cors` 5.0.1 | §11 | ✅ M1.6 (now 0) |
 | Frontend | Body1/Body2 hardcoded (~200 duplicated lines); results only after completion; no loading/error states | `web/src/*.tsx` | ✅ M5 (dead `agentId == "time"` check removed in M1) |
 
@@ -93,7 +93,7 @@ prototype pollution in lodash; CORS handling flaws in flask-cors.*
 | Frontend | React 18, Vite 7, TS 5, React Router 7, Radix Themes, react-plotly + plotly.js 4 (titles must be `{ text }` objects); native `EventSource`. Tests: Vitest 4 + Testing Library; lint: ESLint 9 | Keep the existing stack; no state library |
 | Observability | OpenTelemetry → Jaeger (opt-in compose profile); `py-spy` flamegraphs | Evidence for the performance claims |
 | CI | GitHub Actions (checkout/setup-node/setup-uv v7): python, rust, web, docker, audit jobs. Python tools: pytest 9, ruff 0.17, pip-audit 2.10 | Production-MR quality bar |
-| Security | Non-root slim multi-stage images; `pip-audit`/`npm audit`/`cargo audit` + Dependabot | Cheap, visible wins. A full threat model is future work |
+| Security | Non-root slim multi-stage images (since M6.5: read-only root FS, all capabilities dropped, `no-new-privileges`, static web on `nginx-unprivileged`); `pip-audit`/`npm audit`/`cargo audit` + Dependabot | Cheap, visible wins. A full threat model is future work |
 | Clustering | Docker Compose `--scale worker=N`; Kustomize manifests on `kind` | Reviewers can run it locally. kind is first to cut |
 | Local tooling | `uv` for Python (host has 3.14: **always pin 3.12**), cargo, npm, Docker. Python deps: pip-tools layout, `requirements*.in` → `uv pip compile --universal` → pinned `requirements*.txt` (M6) | Reproducible installs, and Dependabot's `pip` ecosystem understands the layout |
 
@@ -131,6 +131,7 @@ web/src/                React app. config.ts holds API_URL from VITE_API_URL · 
   components/           AgentFields · TextInput · PlaybackControls · TrajectoryPlot · TimeSeriesPlot
   test/                 FakeEventSource for hook/page tests
 scripts/worktree.sh     Creates a worktree for a parallel step (§12)
+docker-compose.dev.yml  `make dev` override: source mounts, gunicorn --reload, Vite dev server
 scripts/mutate.py       Mutation check: proves a test fails when its behavior breaks (§13)
 scripts/profile.sh      `make profile`: py-spy flamegraph of a sim workload in Docker (any git ref) → files/perf/
 scripts/perf_shares.py  Per-function sample shares from a profile's `.folded` stacks
@@ -145,7 +146,8 @@ files/design/           Visual references for M9.1 (font/colour/layout target); 
 ## 6. Commands
 
 ```sh
-cp .env.example .env && docker compose up --build            # web http://localhost:3030 · api http://localhost:8000
+cp .env.example .env && docker compose up --build            # production mode: web http://localhost:3030 · api :8000
+make dev                                                     # same stack with hot reload (docker-compose.dev.yml)
 cd queries && cargo build --release && cargo test            # build the parser before running the sim locally
 cd app && uv run --no-project --python 3.12 python test.py   # from app/ (parser path is ../queries/…)
 cd web && npm install && npx tsc --noEmit
@@ -155,7 +157,8 @@ make fmt                                                     # auto-format Pytho
 make lock                                                    # re-pin app/requirements*.txt after editing the .in files
 make obs                                                     # the stack + Jaeger (http://localhost:16686), tracing on
 make profile                                                 # py-spy flamegraphs → files/perf/ (Docker)
-make up                                                      # docker compose up, recreating the node_modules volume
+make up                                                      # docker compose up --build (production mode)
+make check-images                                            # every built image declares a non-root USER (CI)
 ```
 Don't claim a command passes unless you ran it. Mark commands that don't exist yet as *planned*.
 
@@ -307,7 +310,7 @@ flamegraphs · debug server as root in ~1 GB images → gunicorn as a non-root u
 | M6.2 | **One trace per run, end to end.** The API saves the trace id on the run row (`traceparent`). The worker continues that trace and adds spans `sim.build`, `sim.step` (per batch) and `db.frames.insert` | A single trace shows POST → queue wait → simulation → inserts | ✅ |
 | M6.3 | **Faster simulator start-up.** Today every query spawns the Rust binary separately (20 spawns for 2 bodies, growing with every body added). The binary gains a batch mode (JSON array of queries in → JSON array of results out), and Python sends all unique queries in one call and caches them. Binary path via `QUERY_PARSER_BIN` | Build time stays flat as the body count grows (§11) | ✅ |
 | M6.4 | **Flamegraphs, before and after.** `make profile` runs a fixed scenario under `py-spy` and saves an SVG flamegraph to `files/perf/`. It's run on the original code (commit `e221a6f`, in a temporary worktree) and on the current code | §11 rows + images ready for the README | ✅ |
-| M6.5 | **Production containers.** API already on gunicorn since M4.5 (no `--debug`); worker separate, healthchecks with `depends_on: service_healthy`. Images are multi-stage: Rust compiled in a builder, shipped on `python:3.12-slim` without compilers. A non-root `USER`. The web image serves a static build via unprivileged nginx. Hot-reload dev mode moves to a compose override (`make dev`) | `id -u` ≠ 0 in every container. Image sizes before/after in §11 | ☐ |
+| M6.5 | **Production containers.** API already on gunicorn since M4.5 (no `--debug`); worker separate, healthchecks with `depends_on: service_healthy`. Images are multi-stage: Rust compiled in a builder, shipped on `python:3.12-slim` without compilers. A non-root `USER`. The web image serves a static build via unprivileged nginx. Hot-reload dev mode moves to a compose override (`make dev`) | `id -u` ≠ 0 in every container. Image sizes before/after in §11 | ✅ |
 | M6.6 | **Worker wakes on new runs.** `POST /runs` sends `NOTIFY runs_queued` in its insert transaction. The worker `LISTEN`s and claims at once instead of polling every 1 s, which is most of today's first-frame latency. The poll stays as a slow fallback for reclaimed runs and missed notifications | Queue wait (`created_at` → `started_at`) before/after in §11 | ✅ |
 | M6.7 | **Compile each agent's step at build time.** Today `step()` re-runs the dependency fixpoint every step and `find()` walks the query AST on every call. `Simulator.__init__` runs the fixpoint once to fix each agent's state-manager order (same deadlock error, now raised at build) and turns each query AST into a closure. Same scheduler semantics and query language | Frames bit-identical to before for every preset. Step cost before/after in §11 | ✅ |
 | M6.8 | **One snapshot read per round.** Bodies are in lockstep, so each round they all read the same universe, yet `simulate()` calls `read(t)` and merges N dicts for every agent, O(N²) per round. Read once per round when all agents share `t`, and per agent otherwise | Frames bit-identical. 8/32-body step cost before/after in §11 | ✅ |
@@ -399,6 +402,9 @@ Append rows; never edit old ones. The rows below are the original code's baselin
 | 2026-11-24 | M6.2 | one run (Earth–Moon × 5,000) as one trace | `make obs`-equivalent isolated project, `POST /runs`, then Jaeger `/api/v3/traces?query.service_name=sedaro-nano-worker` | 1 trace, 261 spans, API + worker: `POST /runs` → `queue.wait` 848 ms → `run.execute` 851 ms = `sim.build` 1.9 ms + 51 × (`sim.step` + `db.frames.insert`) |
 | 2026-11-24 | M6.2 | where a run's time goes in production (same trace) | sum of span durations by name | **`db.frames.insert` 723 ms (85%)** of which `INSERT` SQL 365 ms, `SELECT`s 61 ms, ~300 ms Python-side; `sim.step` 122 ms (14%) |
 | 2026-11-25 | M6.6 | queue wait on an idle worker, 10 runs submitted one at a time | isolated compose project; script: `POST /runs` (50 iterations), wait for `succeeded`, `started_at − created_at` | 1 s poll: median **657 ms**, max 722 → `LISTEN runs_queued`: median **7 ms**, max 9 |
+| 2026-11-25 | M6.5 | image sizes, before (`e5a2da6`) → after | `docker images` after `docker compose build` | app/worker/migrate **1.74 GB → 315 MB** (`python:3.12` → `-slim`, no compilers) · web **2 GB → 97.9 MB** (Vite dev server + host `node_modules` → static build on nginx) |
+| 2026-11-25 | M6.5 | process users, before → after | `docker compose exec <svc> id -u` before; `docker compose top` after | app, worker, web: uid **0** → app/worker **10001**, nginx (master too) **101**, Postgres 70; `make check-images` passes |
+| 2026-11-25 | M6.5 | hardened stack works end to end | isolated project: `docker compose up --build --wait`, a run, its stream, `/runs/<id>` on the web port, CORS | all healthy; figure-8 × 2000 streamed (21 frame events + `done`); SPA route 200; security headers set; assets `immutable`; no errors in logs |
 
 ## 12. Working process
 

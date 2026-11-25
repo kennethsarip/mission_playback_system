@@ -21,7 +21,9 @@ containers, and a clustered deployment. ⏳
 cp .env.example .env
 docker compose up --build        # web http://localhost:3030 · api http://localhost:8000
 ```
-This starts Postgres, applies migrations, then the API, one worker and the web app. Open http://localhost:3030, pick
+This starts Postgres, applies migrations, then the API, one worker and the web app, in production mode: the web
+app is a static build served by nginx, and every container runs as a non-root user on a read-only filesystem.
+`make dev` runs the same stack with hot reload instead. Open http://localhost:3030, pick
 a preset (or build your own 1–32-body scenario) and press **Run simulation**: the run page draws the orbits as they're
 computed. Pause, drag the timeline, change speed, or tick **Follow live**. The API works on its own too:
 `POST /runs`, then `curl -N localhost:8000/runs/<id>/stream`. Add workers with `docker compose up --scale worker=3`.
@@ -90,7 +92,12 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
   - The trace showed where production time goes: a 5,000-step Earth–Moon run spends **85% writing frames** and 14%
     simulating, and waited up to a second in the queue first. Idle workers now `LISTEN` for new runs instead of
     polling every second: queue wait **657 → 7 ms** (median of 10).
-  - ⏳ Hardened containers, clustering.
+  - **Production containers:** no debug or dev servers, and nothing runs as root. Images are multi-stage (Rust
+    compiled in a builder, shipped on `python:3.12-slim` without compilers; the web app built once and served by
+    unprivileged nginx). That cut them from **1.74 GB to 315 MB** (API/worker) and **2 GB to 98 MB** (web).
+    Containers run with a read-only root filesystem, every Linux capability dropped and `no-new-privileges`, and
+    start in order on healthchecks. CI fails if an image doesn't declare a non-root user.
+  - ⏳ Clustering.
 - **Why it matters:** this is the production-MR quality bar, and performance claims are backed by traces and profiles.
 
 ### Frontend: scenario builder & live playback

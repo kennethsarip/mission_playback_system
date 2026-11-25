@@ -1,0 +1,28 @@
+# Development override (`make dev`): the source is mounted into the containers, the API reloads on
+# change and the web app runs the Vite dev server with hot reload. Same ports as production.
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+services:
+  web:
+    build:
+      context: web
+      target: dev
+    # The dev server writes its cache next to the mounted source.
+    read_only: false
+    environment:
+      VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
+    volumes:
+      - ./web/:/web/
+      - /web/node_modules/ # keep the image's Linux node_modules, not the host's
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:8080/').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+
+  app:
+    command: ['gunicorn', '-c', 'gunicorn.conf.py', '--reload', 'app:create_app()']
+    volumes:
+      - ./app/:/app/
+
+  # No reload for the worker: restart it after a change (`docker compose restart worker`), since a
+  # run in progress shouldn't be cut off by an edit.
+  worker:
+    volumes:
+      - ./app/:/app/

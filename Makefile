@@ -9,7 +9,7 @@ POSTGRES_PASSWORD ?= sedaro
 
 PY := uv run --quiet --no-project --python 3.12 --with-requirements requirements.txt --with-requirements requirements-dev.txt
 
-.PHONY: check lint test audit build up down fmt profile lock obs lint-py lint-rust lint-web test-py test-rust test-web parser db
+.PHONY: check lint test audit build up dev down fmt profile lock obs check-images lint-py lint-rust lint-web test-py test-rust test-web parser db
 
 check: lint test audit
 
@@ -64,15 +64,28 @@ fmt:
 build:
 	docker compose build
 
-# --renew-anon-volumes: the web container keeps node_modules in an anonymous volume, which would
-# otherwise survive rebuilds and keep serving stale packages after a dependency change.
+# Production-mode stack: static web on nginx, gunicorn, non-root read-only containers.
 up:
-	docker compose up --build --renew-anon-volumes
+	docker compose up --build
+
+# Hot reload: the source is mounted into the containers (docker-compose.dev.yml).
+# --renew-anon-volumes: the dev web container keeps node_modules in an anonymous volume, which
+# would otherwise survive rebuilds and keep serving stale packages after a dependency change.
+dev:
+	docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build --renew-anon-volumes
+
+# Every image we build must declare a non-root USER (CI runs this after `docker compose build`).
+check-images:
+	@for image in $$(docker compose config --images | grep -v -e postgres -e jaeger); do \
+	  user=$$(docker image inspect --format '{{.Config.User}}' $$image); \
+	  echo "$$image: USER $${user:-<unset: root>}"; \
+	  case "$$user" in ""|0|root|0:*|root:*) echo "$$image runs as root" >&2; exit 1;; esac; \
+	done
 
 # The stack plus Jaeger (http://localhost:$(JAEGER_UI_PORT)), with tracing turned on in every service.
 JAEGER_UI_PORT ?= 16686
 obs:
-	OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318 docker compose --profile obs up --build --renew-anon-volumes
+	OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318 docker compose --profile obs up --build
 
 down:
 	docker compose down
