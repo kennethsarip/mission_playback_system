@@ -48,6 +48,49 @@ PR already says.
 
 # Milestones
 
+## M5 — Live playback UI
+**Merged:** 2026-11-24 · **PR:** [#16](https://github.com/kennethsarip/sedaro-nano/pull/16)
+
+The UI was a hardcoded two-body form whose plot appeared only after the run finished. Now you build a 1–32-agent
+scenario (or start from a preset), press Run, and watch the orbits draw themselves as frames stream in, under one
+playback clock with play/pause, scrubbing, 0.25–8× and follow-live.
+
+### What changed
+- **M5.1 Typed client:** `api/types.ts` mirrors §8; `client.ts` is the only HTTP code and turns every failure (422
+  field errors, other Problems, non-JSON bodies, an unreachable API) into a typed `ApiError`.
+- **M5.2 Builder:** names checked live against the grammar's ID rule; a 422 lands on the field its path names (agents
+  matched by ID, `.[key]` = the name) and focus moves there. The form model is pure functions. `lodash` and
+  `@radix-ui/react-form` left with the old form.
+- **M5.3 Stream → buffer:** frames go into per-agent `Float64Array`s **indexed by step**, outside React state. Writes
+  by step are idempotent, so replays, retried runs and `/frames` windows can overlap in any order. Renders are capped
+  at one per animation frame.
+- **M5.4 Clock + scrubbing:** a pure clock driven by `requestAnimationFrame`; 1× = the run's initial steps at 120/s.
+  Long finished runs (>3,000 steps) load a power-of-two `stride` overview first; landing in a hole ahead of the stream
+  fetches one 500-step window from `/frames`.
+- **M5.5 Playback page:** 3D paths + dots, speed and distance-from-barycentre over a trailing 10 s window, cancel, and
+  an `aria-live` status. Paths are thinned to ≤ 1,500 points per body; charts redraw at most every 50 ms.
+
+### Found along the way
+- The server's `event: error` and EventSource's own connection error share the name `error`; only the server's has
+  `data`. And a stream must be closed on `done`, or the browser reconnects to the ended stream forever.
+- A finished run's clock stopped at t = 0 before any data arrived (an empty timeline counted as "finished"). Opening
+  a finished run also fetched `/frames` windows the replay was already sending. The page tests caught both.
+- When Chrome gives up reconnecting, a new EventSource can't send `Last-Event-ID`, so it replays from the start: 1 of
+  4 restart tests re-sent 4,600 steps (dropped by the buffer). A `?last_event_id=` fallback on the server would fix it.
+- Testing Library's label queries are quadratic: 9.5 s for 32 agents, against 218 ms to render them.
+
+### Evidence
+Browser rows: headless Chrome 158 driven by `puppeteer-core` 25 (software WebGL); scripts in the PR description.
+| Date | Metric | Command | Before | After |
+|---|---|---|---|---|
+| 2026-11-24 | Submit → first frames on screen (figure-8) | `e2e.mjs` | after the run (no live view) | 1.27 s |
+| 2026-11-24 | API restarted mid-run (5 bodies × 20,000 steps), 4 times | `restart.mjs` | — | 100,005/100,005 frames each time, 0 gaps |
+| 2026-11-24 | 8 bodies × 5,000 steps: frame rate while streaming / at 8× | `smooth.mjs` | — | 57.7 fps (p95 16.8 ms) / 57.4 fps (p95 33.2 ms) |
+| 2026-11-24 | Scrub to 90% while the replay is at step 8,600 of 20,001 | `scrub.mjs` | — | 2 requests; agent A's dot equals `/frames` exactly |
+| 2026-11-24 | Web tests / mutations caught | `cd web && npx vitest run` · `scripts/mutate.py` | 9 | 113 / 72 of 72 |
+
+**Re-verify:** `docker compose up --build`, open http://localhost:3030, pick the figure-8 preset, Run.
+
 ## M4 — Live data path
 **Merged:** 2026-11-24 · **PR:** [#15](https://github.com/kennethsarip/sedaro-nano/pull/15)
 
