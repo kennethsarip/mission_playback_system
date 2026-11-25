@@ -388,6 +388,7 @@ Newest first. One row per merged dependency PR. Merge only with every check gree
 
 | Merged | PR | Change | Notes |
 |---|---|---|---|
+| 2026-11-25 | [#19](https://github.com/kennethsarip/sedaro-nano/pull/19) | Node 20 → 24 LTS (web build stage, dev server, CI) | Node 20 was past end of life. Not in the production image (static nginx) |
 | 2026-11-24 | [#7](https://github.com/kennethsarip/sedaro-nano/pull/7) | Rust crates: lalrpop 0.22 → 0.23.2 (+ transitive) | First run failed the Docker build: a new transitive crate needs Rust ≥ 1.85 (2024 edition) but the image was `rust:1.84`. The Rust CI job passed because it uses the latest toolchain. Green after #3 merged and the branch was updated from `main` |
 | 2026-11-24 | [#3](https://github.com/kennethsarip/sedaro-nano/pull/3) | Docker builder `rust:1.84` → `rust:1.99` | Prerequisite for #7. **Rule:** the image must stay ≥ 1.85 |
 | 2026-11-24 | [#6](https://github.com/kennethsarip/sedaro-nano/pull/6) | `actions/setup-node` 4 → 7 | CI only |
