@@ -2,7 +2,7 @@
 //! AST on stdout and exit code 0; a non-zero exit code when the query does not parse. With `--batch`,
 //! a JSON array of queries in and a JSON array of their ASTs out, in the same order.
 
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::process::{Command, Output, Stdio};
 
 fn run(stdin: &str) -> Output {
@@ -17,12 +17,16 @@ fn run_with(args: &[&str], stdin: &str) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .expect("binary should start");
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(stdin.as_bytes())
-        .unwrap();
+    let written = child.stdin.take().unwrap().write_all(stdin.as_bytes());
+    // A binary that rejects its arguments exits without reading stdin, so the write can hit a
+    // closed pipe. That is its exit status's to report, not the test harness's to panic on.
+    if let Err(err) = written {
+        assert_eq!(
+            err.kind(),
+            ErrorKind::BrokenPipe,
+            "writing stdin failed: {err}"
+        );
+    }
     child.wait_with_output().unwrap()
 }
 
@@ -95,6 +99,15 @@ fn batch_input_that_is_not_a_json_array_of_strings_fails() {
 #[test]
 fn unknown_flag_fails() {
     let out = run_with(&["--bogus"], "time");
+    assert!(!out.status.success());
+    assert!(out.stdout.is_empty());
+}
+
+#[test]
+fn unknown_flag_fails_without_reading_a_large_input() {
+    // More than a pipe buffer (64 KiB): the binary exits before reading it, so the write is
+    // still in progress when the pipe closes, every time rather than by chance.
+    let out = run_with(&["--bogus"], &"time ".repeat(100_000));
     assert!(!out.status.success());
     assert!(out.stdout.is_empty());
 }
