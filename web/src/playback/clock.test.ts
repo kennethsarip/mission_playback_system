@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   type ClockState,
   initialClock,
+  mergeTimelines,
   pause,
   play,
   rateFor,
@@ -78,5 +79,42 @@ describe('playback clock', () => {
     expect(rateFor(0.01)).toBeCloseTo(0.01 * STEPS_PER_SECOND);
     expect(rateFor(null)).toBe(1);
     expect(rateFor(0)).toBe(1);
+  });
+});
+
+describe('mergeTimelines', () => {
+  const line = (start: number, frontier: number, finished: boolean): Timeline => ({ start, frontier, finished, rate: 1 });
+
+  it('spans from the earliest start to the latest frontier', () => {
+    const merged = mergeTimelines([
+      { line: line(0, 50, true), stepLength: 1 },
+      { line: line(-2, 80, true), stepLength: 1 },
+    ]);
+    expect([merged.start, merged.frontier]).toEqual([-2, 80]);
+  });
+
+  it('is finished only when every run is', () => {
+    const done = { line: line(0, 50, true), stepLength: 1 };
+    const live = { line: line(0, 20, false), stepLength: 1 };
+    expect(mergeTimelines([done, live]).finished).toBe(false);
+    expect(mergeTimelines([live, done]).finished).toBe(false);
+    expect(mergeTimelines([done, done]).finished).toBe(true);
+  });
+
+  it('plays at the pace of the run with the finer steps, ignoring runs with no steps yet', () => {
+    const parts = [
+      { line: line(0, 50, true), stepLength: 0.5 },
+      { line: line(0, 50, true), stepLength: null },
+      { line: line(0, 50, true), stepLength: 0.02 },
+    ];
+    expect(mergeTimelines(parts).rate).toBe(rateFor(0.02));
+  });
+
+  it('falls back to the default rate until some run has two steps', () => {
+    const parts = [
+      { line: line(0, 0, false), stepLength: null },
+      { line: line(0, 0, false), stepLength: null },
+    ];
+    expect(mergeTimelines(parts).rate).toBe(rateFor(null));
   });
 });

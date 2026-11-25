@@ -1,5 +1,5 @@
 import { Box, Button, Callout, Flex, Grid, Heading, Text } from '@radix-ui/themes';
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from 'api/client';
 import { FINISHED } from 'api/types';
@@ -32,6 +32,8 @@ export default function PlaybackPage() {
     (b: RunBuffer, steps: number[]) => distancesFromBarycentre(b, masses ?? [], steps),
     [masses],
   );
+  const shown = p.loaded?.buffer;
+  const layers = useMemo(() => (shown ? [{ buffer: shown, step: drawStep }] : []), [shown, drawStep]);
 
   if (p.loadError) {
     return (
@@ -115,7 +117,7 @@ export default function PlaybackPage() {
         onFollowLive={p.clock.setFollowLive}
       />
 
-      <TrajectoryPlot buffer={buffer} step={drawStep} version={p.version} />
+      <TrajectoryPlot layers={layers} version={p.version} />
       <Grid columns={{ initial: '1', md: '2' }} gap="3">
         <TimeSeriesPlot
           title="Speed"

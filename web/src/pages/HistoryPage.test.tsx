@@ -1,9 +1,13 @@
 import { Theme } from '@radix-ui/themes';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunSummary, RunsPage } from 'api/types';
 import HistoryPage from './HistoryPage';
+
+function CompareProbe() {
+  return <p>compare {useLocation().search}</p>;
+}
 
 function summary(id: string, change: Partial<RunSummary> = {}): RunSummary {
   return {
@@ -53,6 +57,7 @@ describe('HistoryPage', () => {
           <Routes>
             <Route path="/runs" element={<HistoryPage />} />
             <Route path="/runs/:id" element={<p>playback</p>} />
+            <Route path="/compare" element={<CompareProbe />} />
             <Route path="/" element={<p>builder</p>} />
           </Routes>
         </MemoryRouter>
@@ -75,6 +80,7 @@ describe('HistoryPage', () => {
       '500',
       '8.7e-6',
       'Open',
+      '',
     ]);
   });
 
@@ -158,5 +164,47 @@ describe('HistoryPage', () => {
     expect(region).toHaveAttribute('aria-busy', 'true');
     await screen.findByRole('link', { name: 'Open run page2' });
     expect(screen.getByRole('region', { name: 'Runs' })).toHaveAttribute('aria-busy', 'false');
+  });
+
+  describe('choosing two runs to compare', () => {
+    beforeEach(() => {
+      pages[''] = { items: [summary('run-1'), summary('run-2'), summary('run-3')], next_cursor: 'c1' };
+      pages.c1 = { items: [summary('run-4')], next_cursor: null };
+    });
+    const pick = (id: string) => screen.getByRole('checkbox', { name: `Compare run ${id.slice(0, 8)}` });
+
+    it('opens the compare page with the two chosen runs', async () => {
+      renderPage();
+      await waitFor(() => expect(rows()).toHaveLength(3));
+      expect(screen.getByRole('button', { name: 'Compare 0 of 2' })).toBeDisabled();
+      fireEvent.click(pick('run-1'));
+      expect(screen.getByRole('button', { name: 'Compare 1 of 2' })).toBeDisabled();
+      fireEvent.click(pick('run-3'));
+      fireEvent.click(screen.getByRole('link', { name: 'Compare 2 runs' }));
+      expect(await screen.findByText('compare ?a=run-1&b=run-3')).toBeInTheDocument();
+    });
+
+    it('allows at most two, and unticking frees a slot', async () => {
+      renderPage();
+      await waitFor(() => expect(rows()).toHaveLength(3));
+      fireEvent.click(pick('run-1'));
+      fireEvent.click(pick('run-2'));
+      expect(pick('run-3')).toBeDisabled();
+      expect(pick('run-1')).toBeEnabled(); // a chosen one can still be unticked
+      fireEvent.click(pick('run-1'));
+      expect(pick('run-3')).toBeEnabled();
+      expect(screen.getByRole('button', { name: 'Compare 1 of 2' })).toBeDisabled();
+    });
+
+    it('keeps the choice across pages', async () => {
+      renderPage();
+      await waitFor(() => expect(rows()).toHaveLength(3));
+      fireEvent.click(pick('run-2'));
+      fireEvent.click(screen.getByRole('button', { name: 'Older' }));
+      await screen.findByRole('link', { name: 'Open run run-4' });
+      fireEvent.click(pick('run-4'));
+      fireEvent.click(screen.getByRole('link', { name: 'Compare 2 runs' }));
+      expect(await screen.findByText('compare ?a=run-2&b=run-4')).toBeInTheDocument();
+    });
   });
 });

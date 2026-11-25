@@ -28,11 +28,9 @@ async function loadOverview(runId: string, buffer: RunBuffer, stride: number, li
   } while (after !== undefined);
 }
 
-/**
- * Everything the playback page shows for one run: the run, its frames (streamed, plus an overview
- * and on-demand windows for scrubbing), the shared clock, and the cursor's step.
- */
-export function useRunPlayback(runId: string) {
+/** Everything known about one run: the run, its frames (streamed, plus an overview), its status
+ *  and its timeline. Clock-independent, so a page can put several runs on one clock. */
+export function useRunSource(runId: string) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [loadError, setLoadError] = useState<ApiError | null>(null);
   // A failed overview or scrub fetch isn't fatal (the stream still delivers every frame): it's
@@ -88,13 +86,6 @@ export function useRunPlayback(runId: string) {
     };
   }, [buffer, version, finished, loaded]);
 
-  const clock = usePlaybackClock(timeline);
-  const step = useMemo(() => {
-    void version;
-    return buffer ? buffer.locate(clock.state.time) : -1;
-  }, [buffer, version, clock.state.time]);
-
-  // Scrubbing to where nothing is loaded fetches a window from the step shown there.
   // Steps the server has: a finished run's count from when the page loaded (or more, if it
   // finished while we watched); a live run only has what the stream has delivered.
   const received = (buffer?.maxStep ?? -1) + 1;
@@ -102,8 +93,24 @@ export function useRunPlayback(runId: string) {
   const knownSteps = finished
     ? Math.max(Math.floor((loaded?.run.progress.frames_written ?? 0) / agents), received)
     : received;
+
+  return { runId, loaded, loadError, fetchError, setFetchError, stream, status, timeline, version, knownSteps };
+}
+
+export type RunSource = ReturnType<typeof useRunSource>;
+
+/** The step `source` shows at clock time `time`. Scrubbing to where nothing is loaded fetches a
+ *  window of frames from there. */
+export function useRunCursor(source: RunSource, time: number): number {
+  const { runId, version, knownSteps, setFetchError } = source;
+  const buffer = source.loaded?.buffer ?? null;
+  const step = useMemo(() => {
+    void version;
+    return buffer ? buffer.locate(time) : -1;
+  }, [buffer, version, time]);
+
   // Only holes ahead of the stream: the step right after its in-order prefix is on its way.
-  const gap = buffer ? buffer.missingAt(clock.state.time, knownSteps) : null;
+  const gap = buffer ? buffer.missingAt(time, knownSteps) : null;
   const missing = buffer && gap !== null && gap > buffer.prefix ? gap : null;
   // The window starts at the step shown (so it covers the missing one after it), or at the start.
   const fromT = buffer && missing !== null && step >= 0 ? buffer.time[step] : undefined;
@@ -121,7 +128,16 @@ export function useRunPlayback(runId: string) {
     return () => {
       live = false;
     };
-  }, [missing, fromT, buffer, runId]);
+  }, [missing, fromT, buffer, runId, setFetchError]);
 
+  return step;
+}
+
+/** Everything the playback page shows for one run: its source, the shared clock, the cursor. */
+export function useRunPlayback(runId: string) {
+  const source = useRunSource(runId);
+  const clock = usePlaybackClock(source.timeline);
+  const step = useRunCursor(source, clock.state.time);
+  const { loaded, loadError, fetchError, stream, status, timeline, version } = source;
   return { loaded, loadError, fetchError, stream, status, timeline, clock, step, version };
 }
