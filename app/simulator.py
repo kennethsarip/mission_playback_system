@@ -2,11 +2,15 @@
 
 import json
 import subprocess
+from collections.abc import Callable
 from functools import reduce
 from operator import __or__
 
 from modsim import agents
 from store import QRangeStore
+
+# on_frame(t_start, t_end, state): one committed step of one agent.
+OnFrame = Callable[[float, float, dict], None]
 
 
 def parse_query(query):
@@ -167,13 +171,21 @@ class Simulator:
             case "Tuple":
                 raise Exception("Tuple production not yet implemented")
 
-    def simulate(self, iterations: int = 500):
-        """Simulate the universe for a given number of iterations."""
+    def simulate(self, iterations: int = 500, on_frame: OnFrame | None = None):
+        """Simulate the universe for a given number of iterations.
+
+        `on_frame(t_start, t_end, state)` is called once per committed step, in commit order, right
+        after the step is stored. It lets callers stream results while the run is computing; an
+        exception it raises stops the run.
+        """
         for _ in range(iterations):
             for agentId in self.init:
                 t = self.times[agentId]
                 universe = self.read(t)
                 if set(universe) == set(self.init):
                     newState = self.step(agentId, universe)
-                    self.store[t, newState[agentId]["time"]] = newState
-                    self.times[agentId] = newState[agentId]["time"]
+                    t_next = newState[agentId]["time"]
+                    self.store[t, t_next] = newState
+                    self.times[agentId] = t_next
+                    if on_frame is not None:
+                        on_frame(t, t_next, newState)
