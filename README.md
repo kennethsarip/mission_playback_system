@@ -125,12 +125,15 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
 | Metric | Before (upstream) | After |
 |---|---|---|
 | Simulate 500 / 2000 / 5000 iterations | 0.03 / 0.31 / 1.78 s (quadratic; 3.53 s at 5000 with M2's correct physics) | **0.016 / 0.063 / 0.155 s** (linear) |
+| Simulator step cost, 2 / 8 / 32 bodies (M6) | 8.4–8.7 / 20.9–21.7 / 128–130 µs per body-step | **6.2–6.4 / 15.0–15.1 / 107–108 µs** (bit-identical frames) |
 | Simulation build (query parsing), 2 / 8 / 32 bodies | ~0.09 s warm for 2 bodies: one parser process per query, 10 per body (61 / 257 / 1,074 ms) | **3.7 / 4.3 / 8.8 ms**: one process per build |
 | Earth–Moon separation over 17 orbits (a stable ellipse is 61–67) | 0.98 – 142 | **61.07 – 66.59** |
 | Max energy error over 17 orbits | 8.7 % | **0.00087 %** |
 | Time to submit a run (API response) | 0.18–0.28 s for 500 iterations, blocking until done | **0.007–0.018 s** for 5,000 (queued for a worker) |
 | Time until first data reaches a client | after the whole run | **0.44–0.95 s** over SSE; **1.27 s** from pressing Run to frames on screen |
-| Automated tests, each proven to fail when its behavior breaks | 4 pytest + 1 cargo (doctests) | **323** (201 pytest, 9 cargo, 113 vitest) |
+| Wait before a worker starts a queued run | up to 1 s (median 657 ms, polling) | **7 ms** median (`LISTEN`/`NOTIFY`) |
+| Container images: API/worker · web | 1.74 GB · 2 GB, all running as root | **315 MB · 98 MB**, non-root, read-only filesystem |
+| Automated tests, each proven to fail when its behavior breaks | 4 pytest + 1 cargo (doctests) | **377** (250 pytest, 14 cargo, 113 vitest) |
 | Known-vulnerable dependencies (`npm audit`, `pip-audit`, `cargo audit`) | 24 npm (2 critical, 14 high) + 3 Python | **0** |
 
 Every number links back to a command in [`BUILT_HISTORY.md`](BUILT_HISTORY.md) (completed milestones) or [`CLAUDE.md`](CLAUDE.md) §11 (original-code baseline).

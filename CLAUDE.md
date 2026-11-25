@@ -270,12 +270,11 @@ then sends `done`. Clients dedupe by `seq`.
 ## 10. Build plan
 
 Completed milestones are moved out of this section into [`BUILT_HISTORY.md`](BUILT_HISTORY.md) when they merge
-(M0–M5 and T1 so far). What remains is below. Each milestone ends with something that works end-to-end, is built on
+(M0–M6 and T1 so far). What remains is below. Each milestone ends with something that works end-to-end, is built on
 branch `m<N>-<slug>`, and merges to `main` via a PR with green CI. Status: ☐ todo · ◐ in progress · ✅ done.
 
 | # | Milestone | Working result at the end | Depends on | Status |
 |---|---|---|---|---|
-| M6 | Prove performance & harden | Traces in Jaeger, before/after profiles, faster build, production-mode hardened containers | — | ☐ |
 | M7 | History, compare, sweeps | Browse past runs, overlay two, run a parameter sweep | M5 | ☐ |
 | M8 | Scale | Multiple workers benchmarked; kind cluster survives killed pods *(first to cut)* | M6 | ☐ |
 | M9 | Ship | Polish, a11y, legacy removed, README write-up, video, zip | all | ☐ |
@@ -287,54 +286,12 @@ stable interface.
 |---|---|---|---|
 | **M7 ∥ M8** | M7 is sweeps/stats + new pages. M8 is `infra/**` + benchmark scripts | Sweeps API (M7.2) feeds M8's benchmark, so M8.1 runs last | M7 |
 
-The API contract (§8) is frozen as of M4; M6–M7 build on it.
+The API contract (§8) is frozen as of M4; M7 builds on it.
 
 **Cut order if behind:** M8.2 kind → M7.5 sweep UI → M7.4 compare → M7.1 stats.
-**Never cut:** M6.1–M6.2.
+**Never cut:** nothing left: M3–M6 are done.
 
 ---
-
-### M6 — Prove performance & harden
-**In plain terms:** two things a production team would ask for. First, *evidence*: tracing shows where time goes
-in a single run, across API → database → worker → simulator, and flamegraphs compare before vs after the speedups.
-Second, *production-grade containers*: no debug server, not running as root, small images.
-**Before → after:** two log lines → a full trace per run in Jaeger · "it's faster" → measured before/after with
-flamegraphs · debug server as root in ~1 GB images → gunicorn as a non-root user in slim images.
-**Files:** `app/telemetry.py`, `app/requirements.txt`, `app/simulator.py`, `app/modsim.py`, `app/worker.py`,
-`app/api/runs.py`, `queries/src/main.rs`, `app/Dockerfile`, `web/Dockerfile`, `docker-compose.yml` (+ a dev override),
-`Makefile`, `files/perf/`.
-
-| ID | What we'll do, concretely | Done when | Status |
-|---|---|---|---|
-| M6.1 | **Tracing setup.** `app/telemetry.py` configures OpenTelemetry: automatic spans for every Flask request and SQL query, exported to Jaeger. Jaeger runs only when asked (`docker compose --profile obs up`), so the default stack stays light | Jaeger shows a request with its SQL spans | ✅ |
-| M6.2 | **One trace per run, end to end.** The API saves the trace id on the run row (`traceparent`). The worker continues that trace and adds spans `sim.build`, `sim.step` (per batch) and `db.frames.insert` | A single trace shows POST → queue wait → simulation → inserts | ✅ |
-| M6.3 | **Faster simulator start-up.** Today every query spawns the Rust binary separately (20 spawns for 2 bodies, growing with every body added). The binary gains a batch mode (JSON array of queries in → JSON array of results out), and Python sends all unique queries in one call and caches them. Binary path via `QUERY_PARSER_BIN` | Build time stays flat as the body count grows (§11) | ✅ |
-| M6.4 | **Flamegraphs, before and after.** `make profile` runs a fixed scenario under `py-spy` and saves an SVG flamegraph to `files/perf/`. It's run on the original code (commit `e221a6f`, in a temporary worktree) and on the current code | §11 rows + images ready for the README | ✅ |
-| M6.5 | **Production containers.** API already on gunicorn since M4.5 (no `--debug`); worker separate, healthchecks with `depends_on: service_healthy`. Images are multi-stage: Rust compiled in a builder, shipped on `python:3.12-slim` without compilers. A non-root `USER`. The web image serves a static build via unprivileged nginx. Hot-reload dev mode moves to a compose override (`make dev`) | `id -u` ≠ 0 in every container. Image sizes before/after in §11 | ✅ |
-| M6.6 | **Worker wakes on new runs.** `POST /runs` sends `NOTIFY runs_queued` in its insert transaction. The worker `LISTEN`s and claims at once instead of polling every 1 s, which is most of today's first-frame latency. The poll stays as a slow fallback for reclaimed runs and missed notifications | Queue wait (`created_at` → `started_at`) before/after in §11 | ✅ |
-| M6.7 | **Compile each agent's step at build time.** Today `step()` re-runs the dependency fixpoint every step and `find()` walks the query AST on every call. `Simulator.__init__` runs the fixpoint once to fix each agent's state-manager order (same deadlock error, now raised at build) and turns each query AST into a closure. Same scheduler semantics and query language | Frames bit-identical to before for every preset. Step cost before/after in §11 | ✅ |
-| M6.8 | **One snapshot read per round.** Bodies are in lockstep, so each round they all read the same universe, yet `simulate()` calls `read(t)` and merges N dicts for every agent, O(N²) per round. Read once per round when all agents share `t`, and per agent otherwise | Frames bit-identical. 8/32-body step cost before/after in §11 | ✅ |
-| M6.9 | **Timestep once per round.** Every body repeats the all-pairs free-fall minimum, so the dt costs O(N³) per round (32 bodies: 433 µs/step vs 215 µs for M4's numpy version). A `Clock` agent computes it once from the snapshot and bodies read `agent!(Clock).timeStep`. `agent!` reads the previous snapshot, so the clock produces the *next* round's dt. Not exposed as a body: §8 is updated first if any response changes | Lockstep + energy tests pass for 2/8/32 bodies. 32-body step cost before/after in §11 | ✗ dropped |
-
-M6.6–M6.9 follow the rule "measure before optimising": each starts from an M6.4 profile. Any whose target is under 10% of
-the profiled time is dropped, with the reason noted here.
-
-**M6.4 gate (share of `simulate()`, `files/perf/after-2-bodies-50000` / `after-32-bodies-500`):** all four kept.
-M6.7's interpretive overhead (`find` + `run_sm` + `step` + `put`) is ~55% / ~15%. M6.8's `read` is 14.7% / 10.2%.
-M6.9's `timestep_manager` is 6.9% / 62.6%; a Clock adds one agent step per round, so 2-body runs must not regress.
-M6.6 targets queue wait, not CPU. Also seen: `store.py` imports `doctest` at module level, about half of a short
-process's start-up (once per process, not per run).
-
-**M6.9 dropped (developer's call, 2026-11-24).** A Clock in lockstep can't deliver a fresh dt: `agent!` reads only
-steps that start before the reader's t, so bodies would get the previous round's dt (changes the physics), unless the
-Clock lives at step midpoints (t + dt/2, with per-agent initial-state storage). Either way 2-body runs would get
-~30–40% slower (a third agent step per round). The better design found: bodies consume the absolute queries
-`(agent!(A), agent!(B), …)` so every body's `timestep_manager` has identical inputs, and the engine computes such a
-snapshot-only manager once per round, bit-identical and with no API change. It's the future work if 32-body runs matter
-(timestep = 63% of a 32-body run).
-
-**You verify:** `make obs`, run something, open Jaeger at `localhost:16686`, and click
-through one run's trace. Open the two flamegraphs side by side.
 
 ### M7 — History, compare, sweeps
 **In plain terms:** turns single runs into analysis. A history page lists past runs with a quality score. You can
@@ -389,22 +346,6 @@ Append rows; never edit old ones. The rows below are the original code's baselin
 | 2026-11-24 | `e221a6f` | npm vulnerabilities | `cd web && npm audit` | 24 (2 critical, 14 high, 6 moderate, 2 low) |
 | 2026-11-24 | `e221a6f` | correction (M2): build re-measured warm, 5 runs | count `parse_query` calls during `Simulator(...)` | 20 parser calls (not 10), 0.08–0.10 s; the 0.195 s above was a cold start |
 | 2026-11-24 | `e221a6f` | Python vulnerabilities | `cd app && uvx --python 3.12 pip-audit -r requirements.txt` | 3 (flask-cors 5.0.1 → 6.0.0) |
-| 2026-11-24 | `7aa5a75` | M6.3 before: simulator build, 2 / 8 / 32 bodies (ring scenario), best of 5 | `cd app && uv run --no-project --python 3.12 python bench.py build 2 8 32 --repeat 5` | 61.1 / 257.4 / 1074.4 ms (10 spawns per body) |
-| 2026-11-24 | M6.3 | M6.3 after: same | same | **3.7 / 4.3 / 8.8 ms** (1 spawn per build; 16× / 60× / 122×) |
-| 2026-11-24 | `7aa5a75` | step cost baseline for M6.7–M6.9: 2 / 8 / 32 bodies × 500 iterations, best of 3 | `cd app && uv run --no-project --python 3.12 python bench.py step 2 8 32` | 8.1 / 16.3 / 165.5 µs per body-step (0.008 / 0.065 / 2.649 s) |
-| 2026-11-24 | M6.4 | where `simulate()` spends its time, original vs now (2 bodies × 5000) | `make profile`, then `python3 scripts/perf_shares.py files/perf/<name>.folded --within simulator.py:Simulator.simulate` | before (`e221a6f`): `QRangeStore.__getitem__` (the linear scan) 86% self · after (`after-2-bodies-50000`): no store function above 8.1% self |
-| 2026-11-24 | M6.4 | M6.6–M6.9 gate: shares of `simulate()`, 2 bodies × 50000 / 32 bodies × 500 | same, on `after-2-bodies-50000` / `after-32-bodies-500` | `find` 30.6 / 6.6% self · `run_sm` 14.1 / 6.9% · `read` 14.7 / 10.2% incl · `timestep_manager` 6.9 / 62.6% |
-| 2026-11-24 | M6.7 | step cost, old engine (`e009184`) vs compiled, 2 / 8 / 32 bodies × 2000 iterations, best of 5, two alternating rounds | `bench.py step 2 8 32 --iterations 2000 --repeat 5` in a worktree of each | 8.9–9.6 / 20.5–22.0 / 124–128 → **6.8–7.0 / 17.5–18.1 / 122–125 µs** per body-step (−25% / −16% / ~0%: 32 bodies is dominated by the timestep, M6.9) |
-| 2026-11-24 | M6.7 | frames unchanged | `tests/test_sim_golden.py`: SHA-256 of every frame for 3 presets + an 8-body ring, 300 iterations | bit-identical |
-| 2026-11-24 | M6.8 | step cost, per-agent reads (`6d3f400`) vs one read per lockstep round, same method as M6.7 | same | 6.6–6.7 / 19.8–20.2 / 123–128 → **6.0–6.1 / 15.0–15.2 / 107–113 µs** per body-step (−9% / −24% / −11%); golden frames unchanged |
-| 2026-11-24 | M6.7+M6.8 | step cost, pre-M6.7 engine (`e009184`) vs both, one alternating A/B session | same | 8.4–8.7 / 20.9–21.7 / 128–130 → **6.2–6.4 / 15.0–15.1 / 107–108 µs** per body-step (**−26% / −29% / −17%**) |
-| 2026-11-24 | M6.1 | a traced request in Jaeger | isolated compose project with `--profile obs` and `OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318`, then Jaeger's `/api/v3/traces?query.service_name=sedaro-nano-api` | `GET /runs` 8.3 ms → child `SELECT` 2.3 ms; `GET /runs/<id>` → `SELECT`; no `/healthz` traces despite polling |
-| 2026-11-24 | M6.2 | one run (Earth–Moon × 5,000) as one trace | `make obs`-equivalent isolated project, `POST /runs`, then Jaeger `/api/v3/traces?query.service_name=sedaro-nano-worker` | 1 trace, 261 spans, API + worker: `POST /runs` → `queue.wait` 848 ms → `run.execute` 851 ms = `sim.build` 1.9 ms + 51 × (`sim.step` + `db.frames.insert`) |
-| 2026-11-24 | M6.2 | where a run's time goes in production (same trace) | sum of span durations by name | **`db.frames.insert` 723 ms (85%)** of which `INSERT` SQL 365 ms, `SELECT`s 61 ms, ~300 ms Python-side; `sim.step` 122 ms (14%) |
-| 2026-11-25 | M6.6 | queue wait on an idle worker, 10 runs submitted one at a time | isolated compose project; script: `POST /runs` (50 iterations), wait for `succeeded`, `started_at − created_at` | 1 s poll: median **657 ms**, max 722 → `LISTEN runs_queued`: median **7 ms**, max 9 |
-| 2026-11-25 | M6.5 | image sizes, before (`e5a2da6`) → after | `docker images` after `docker compose build` | app/worker/migrate **1.74 GB → 315 MB** (`python:3.12` → `-slim`, no compilers) · web **2 GB → 97.9 MB** (Vite dev server + host `node_modules` → static build on nginx) |
-| 2026-11-25 | M6.5 | process users, before → after | `docker compose exec <svc> id -u` before; `docker compose top` after | app, worker, web: uid **0** → app/worker **10001**, nginx (master too) **101**, Postgres 70; `make check-images` passes |
-| 2026-11-25 | M6.5 | hardened stack works end to end | isolated project: `docker compose up --build --wait`, a run, its stream, `/runs/<id>` on the web port, CORS | all healthy; figure-8 × 2000 streamed (21 frame events + `done`); SPA route 200; security headers set; assets `immutable`; no errors in logs |
 
 ## 12. Working process
 
