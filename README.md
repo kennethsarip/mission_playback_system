@@ -25,7 +25,9 @@ This starts Postgres, applies migrations, then the API, one worker and the web a
 a preset (or build your own 1–32-body scenario) and press **Run simulation**: the run page draws the orbits as they're
 computed. Pause, drag the timeline, change speed, or tick **Follow live**. The API works on its own too:
 `POST /runs`, then `curl -N localhost:8000/runs/<id>/stream`. Add workers with `docker compose up --scale worker=3`.
-⏳ Observability (`--profile obs`), scaling workers, and kind/Kustomize instructions.
+**Tracing:** `make obs` runs the same stack plus Jaeger, with tracing on. Open http://localhost:16686 and pick
+`sedaro-nano-api`: each request is one trace, with its SQL statements as child spans.
+⏳ Scaling workers, and kind/Kustomize instructions.
 
 ## What changed and why
 Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HISTORY.md) has the detail of every completed milestone, and [`CLAUDE.md`](CLAUDE.md) §10 has the remaining plan.
@@ -44,7 +46,13 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
   starting shape after one period. Presets: Earth–Moon, the figure-8, and the inner solar system.
 - **After (performance):** 5,000 iterations take **0.155 s instead of 3.5 s** (22.8×), growing linearly instead of
   quadratically. The store now binary-searches instead of scanning every record, and the physics uses plain floats
-  (numpy's per-call overhead dominated with 3-vectors). ⏳ Query-parse caching (M6).
+  (numpy's per-call overhead dominated with 3-vectors).
+- **After (M6, measured with flamegraphs):** a simulation builds in **3.7–8.8 ms instead of 61–1,074 ms** (2–32
+  bodies), because all its queries are parsed in one Rust process instead of one process per query. Each agent's
+  step is compiled once (query closures and a fixed state-manager order) instead of re-interpreted every step, and
+  bodies in lockstep share one snapshot read per round. Together that's **−26% / −29% / −17% per body-step at 2 / 8 / 32
+  bodies**, with frames bit-identical (a golden test hashes every frame). `make profile` records the before/after flamegraphs
+  in `files/perf/`.
 - **Why it matters:** a live playback of wrong physics is worse than no playback.
 
 ### Data & background jobs
@@ -73,7 +81,10 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
   - Dependencies are at **0 known vulnerabilities**. That took major upgrades (Vite 7, React Router 7, Plotly 4), plus a fix for chart titles that Plotly 3+ would otherwise have silently dropped.
   - Dependabot keeps all five ecosystems current.
   - Every test is proven to catch what it claims: written to fail first, or checked by deliberately breaking the code it guards (`scripts/mutate.py`).
-  - ⏳ Tracing, hardened containers, clustering.
+  - Python dependencies are pinned in lockfiles (`requirements*.in` → `make lock` → `requirements*.txt`).
+  - **OpenTelemetry tracing**, exported to Jaeger (`make obs`): each API request is one trace with its SQL as child
+    spans. It's off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set, and health checks are never traced.
+  - ⏳ End-to-end run traces, hardened containers, clustering.
 - **Why it matters:** this is the production-MR quality bar, and performance claims are backed by traces and profiles.
 
 ### Frontend: scenario builder & live playback

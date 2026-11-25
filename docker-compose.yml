@@ -2,6 +2,9 @@
 # Do not add `container_name`: it forces global names and breaks parallel stacks.
 x-db-env: &db-env
   DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-sedaro}:${POSTGRES_PASSWORD:-sedaro}@db:5432/${POSTGRES_DB:-sedaro}
+# Tracing is off unless this is set; `make obs` sets it to the jaeger service below.
+x-otel-env: &otel-env
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
 
 services:
   web:
@@ -49,7 +52,7 @@ services:
     ports:
       - '${API_PORT:-8000}:8000'
     environment:
-      <<: *db-env
+      <<: [*db-env, *otel-env]
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3030}
     volumes:
       - ./app/:/app/
@@ -73,6 +76,14 @@ services:
         condition: service_completed_successfully
     # SIGTERM lets the worker finish its current run; give it time before SIGKILL.
     stop_grace_period: 60s
+
+  # Trace viewer, only with `--profile obs` (`make obs`). Receives OTLP/HTTP on 4318 from the other
+  # services on the compose network; keeps traces in memory, so they're gone on restart.
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    profiles: [obs]
+    ports:
+      - '${JAEGER_UI_PORT:-16686}:16686'
 
 volumes:
   pgdata:

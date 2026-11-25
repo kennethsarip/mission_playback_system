@@ -7,3 +7,10 @@ gunicorn~=27.0
 psycopg[binary]~=3.3
 pydantic~=2.14
 SQLAlchemy~=2.1
+# Tracing (M6.1). Off unless OTEL_EXPORTER_OTLP_ENDPOINT is set. The instrumentation packages are
+# OpenTelemetry contrib's 0.x betas, released in lockstep with the 1.x SDK: keep the two in step.
+opentelemetry-api~=1.45.2
+opentelemetry-sdk~=1.45.2
+opentelemetry-exporter-otlp-proto-http~=1.45.2
+opentelemetry-instrumentation-flask==0.66b2
+opentelemetry-instrumentation-sqlalchemy==0.66b2

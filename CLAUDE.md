@@ -118,7 +118,8 @@ app/                    Python backend
   presets.py            Earth–Moon, figure-8, inner solar system (served by GET /presets)
   settings.py           env settings shared by API and worker (FRAME_BATCH_SIZE)
   gunicorn.conf.py      API server: gthread workers (each SSE stream holds a thread)
-  (planned) stats.py telemetry.py
+  telemetry.py          OpenTelemetry: per-app TracerProvider, Flask + per-engine SQL spans (off unless OTLP endpoint set)
+  (planned) stats.py
 queries/                Rust query parser: LALRPOP grammar → JSON AST on stdout
 web/src/                React app. config.ts holds API_URL from VITE_API_URL · routes.ts · index.tsx (router)
   api/                  types.ts (mirrors §8) · client.ts (the only HTTP code; errors → ApiError/Problem)
@@ -151,6 +152,8 @@ make check                                                   # lint + test + aud
 make db                                                      # start the compose Postgres (make test-py does this; tests use a throwaway DB on it)
 make fmt                                                     # auto-format Python and Rust
 make lock                                                    # re-pin app/requirements*.txt after editing the .in files
+make obs                                                     # the stack + Jaeger (http://localhost:16686), tracing on
+make profile                                                 # py-spy flamegraphs → files/perf/ (Docker)
 make up                                                      # docker compose up, recreating the node_modules volume
 ```
 Don't claim a command passes unless you ran it. Mark commands that don't exist yet as *planned*.
@@ -297,7 +300,7 @@ flamegraphs · debug server as root in ~1 GB images → gunicorn as a non-root u
 
 | ID | What we'll do, concretely | Done when | Status |
 |---|---|---|---|
-| M6.1 | **Tracing setup.** `app/telemetry.py` configures OpenTelemetry: automatic spans for every Flask request and SQL query, exported to Jaeger. Jaeger runs only when asked (`docker compose --profile obs up`), so the default stack stays light | Jaeger shows a request with its SQL spans | ☐ |
+| M6.1 | **Tracing setup.** `app/telemetry.py` configures OpenTelemetry: automatic spans for every Flask request and SQL query, exported to Jaeger. Jaeger runs only when asked (`docker compose --profile obs up`), so the default stack stays light | Jaeger shows a request with its SQL spans | ✅ |
 | M6.2 | **One trace per run, end to end.** The API saves the trace id on the run row (`traceparent`). The worker continues that trace and adds spans `sim.build`, `sim.step` (per batch) and `db.frames.insert` | A single trace shows POST → queue wait → simulation → inserts | ☐ |
 | M6.3 | **Faster simulator start-up.** Today every query spawns the Rust binary separately (20 spawns for 2 bodies, growing with every body added). The binary gains a batch mode (JSON array of queries in → JSON array of results out), and Python sends all unique queries in one call and caches them. Binary path via `QUERY_PARSER_BIN` | Build time stays flat as the body count grows (§11) | ✅ |
 | M6.4 | **Flamegraphs, before and after.** `make profile` runs a fixed scenario under `py-spy` and saves an SVG flamegraph to `files/perf/`. It's run on the original code (commit `e221a6f`, in a temporary worktree) and on the current code | §11 rows + images ready for the README | ✅ |
@@ -324,7 +327,7 @@ Clock lives at step midpoints (t + dt/2, with per-agent initial-state storage). 
 snapshot-only manager once per round, bit-identical and with no API change. It's the future work if 32-body runs matter
 (timestep = 63% of a 32-body run).
 
-**You verify:** `docker compose --profile obs up`, run something, open Jaeger at `localhost:16686`, and click
+**You verify:** `make obs`, run something, open Jaeger at `localhost:16686`, and click
 through one run's trace. Open the two flamegraphs side by side.
 
 ### M7 — History, compare, sweeps
@@ -388,6 +391,8 @@ Append rows; never edit old ones. The rows below are the original code's baselin
 | 2026-11-24 | M6.7 | step cost, old engine (`e009184`) vs compiled, 2 / 8 / 32 bodies × 2000 iterations, best of 5, two alternating rounds | `bench.py step 2 8 32 --iterations 2000 --repeat 5` in a worktree of each | 8.9–9.6 / 20.5–22.0 / 124–128 → **6.8–7.0 / 17.5–18.1 / 122–125 µs** per body-step (−25% / −16% / ~0%: 32 bodies is dominated by the timestep, M6.9) |
 | 2026-11-24 | M6.7 | frames unchanged | `tests/test_sim_golden.py`: SHA-256 of every frame for 3 presets + an 8-body ring, 300 iterations | bit-identical |
 | 2026-11-24 | M6.8 | step cost, per-agent reads (`6d3f400`) vs one read per lockstep round, same method as M6.7 | same | 6.6–6.7 / 19.8–20.2 / 123–128 → **6.0–6.1 / 15.0–15.2 / 107–113 µs** per body-step (−9% / −24% / −11%); golden frames unchanged |
+| 2026-11-24 | M6.7+M6.8 | step cost, pre-M6.7 engine (`e009184`) vs both, one alternating A/B session | same | 8.4–8.7 / 20.9–21.7 / 128–130 → **6.2–6.4 / 15.0–15.1 / 107–108 µs** per body-step (**−26% / −29% / −17%**) |
+| 2026-11-24 | M6.1 | a traced request in Jaeger | isolated compose project with `--profile obs` and `OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318`, then Jaeger's `/api/v3/traces?query.service_name=sedaro-nano-api` | `GET /runs` 8.3 ms → child `SELECT` 2.3 ms; `GET /runs/<id>` → `SELECT`; no `/healthz` traces despite polling |
 
 ## 12. Working process
 

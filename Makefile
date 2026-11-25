@@ -9,7 +9,7 @@ POSTGRES_PASSWORD ?= sedaro
 
 PY := uv run --quiet --no-project --python 3.12 --with-requirements requirements.txt --with-requirements requirements-dev.txt
 
-.PHONY: check lint test audit build up down fmt profile lock lint-py lint-rust lint-web test-py test-rust test-web parser db
+.PHONY: check lint test audit build up down fmt profile lock obs lint-py lint-rust lint-web test-py test-rust test-web parser db
 
 check: lint test audit
 
@@ -68,6 +68,11 @@ build:
 # otherwise survive rebuilds and keep serving stale packages after a dependency change.
 up:
 	docker compose up --build --renew-anon-volumes
+
+# The stack plus Jaeger (http://localhost:$(JAEGER_UI_PORT)), with tracing turned on in every service.
+JAEGER_UI_PORT ?= 16686
+obs:
+	OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318 docker compose --profile obs up --build --renew-anon-volumes
 
 down:
 	docker compose down
