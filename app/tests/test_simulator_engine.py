@@ -4,6 +4,7 @@ Custom agent definitions are passed in place of the physics bodies, so these tes
 engine on its own.
 """
 
+import copy
 import json
 import subprocess
 
@@ -23,6 +24,11 @@ def build(monkeypatch, agents: dict, init: dict) -> Simulator:
 
 
 INIT = {"A": {"time": 0.0, "timeStep": 1.0, "x": 1.0, "y": 10.0}}
+
+CLOCK = [
+    sm("(prev!(time), prev!(timeStep),)", "time", lambda t, dt: t + dt),
+    sm("(prev!(timeStep),)", "timeStep", lambda dt: dt),
+]
 
 
 def test_parse_queries_returns_the_json_ast_of_each_query():
@@ -126,25 +132,91 @@ def test_state_managers_run_in_dependency_order_regardless_of_listing_order(monk
     assert (last["a"], last["b"], last["x"], last["time"]) == (3.0, 6.0, 3.0, 2.0)
 
 
-def test_a_dependency_cycle_is_reported_as_no_progress(monkeypatch):
+# Configuration errors are found when the simulator is built, before any step runs.
+
+
+def test_a_dependency_cycle_is_reported_at_build(monkeypatch):
     agents = {"A": [sm("(b,)", "a", lambda b: b), sm("(a,)", "b", lambda a: a)]}
-    sim = build(monkeypatch, agents, INIT)
+    with pytest.raises(Exception, match=r"No progress made .* agent A.*\['<lambda>', '<lambda>'\]"):
+        build(monkeypatch, agents, INIT)
+
+
+def test_a_field_access_on_a_field_nobody_produces_is_reported_at_build(monkeypatch):
+    agents = {"A": [sm("(prev!(x),)", "pos.x", lambda x: x), sm("(pos.y,)", "z", lambda y: y)]}
     with pytest.raises(Exception, match="No progress made .* agent A"):
-        sim.simulate(iterations=1)
+        build(monkeypatch, agents, INIT)
 
 
-def test_producing_a_prev_query_is_rejected(monkeypatch):
+def test_producing_a_prev_query_is_rejected_at_build(monkeypatch):
     agents = {"A": [sm("(prev!(x),)", "prev!(x)", lambda x: x)]}
-    sim = build(monkeypatch, agents, INIT)
     with pytest.raises(Exception, match="Cannot produce prev"):
-        sim.simulate(iterations=1)
+        build(monkeypatch, agents, INIT)
 
 
-def test_producing_a_tuple_is_rejected(monkeypatch):
+def test_producing_a_tuple_is_rejected_at_build(monkeypatch):
     agents = {"A": [sm("(prev!(x),)", "(x, y,)", lambda x: (x, x))]}
-    sim = build(monkeypatch, agents, INIT)
     with pytest.raises(Exception, match="Tuple production not yet implemented"):
+        build(monkeypatch, agents, INIT)
+
+
+def test_consumed_must_be_a_tuple(monkeypatch):
+    agents = {"A": [sm("prev!(x)", "y", lambda x: x)]}
+    with pytest.raises(ValueError, match=r"consumed query of <lambda> .* must be a tuple"):
+        build(monkeypatch, agents, INIT)
+
+
+# What a fixed order can't know in advance is checked as the step runs, with a clear error.
+
+
+def test_an_input_missing_from_a_produced_value_is_an_error_naming_the_state_manager(monkeypatch):
+    def make_pos(x):
+        return {"x": x}  # no "y", which the next manager reads
+
+    agents = {"A": [sm("(prev!(x),)", "pos", make_pos), sm("(pos.y,)", "z", lambda y: y)]}
+    sim = build(monkeypatch, agents, INIT)
+    with pytest.raises(LookupError, match=r"agent A: <lambda> input 0 \(pos\.y\) has no value"):
         sim.simulate(iterations=1)
+
+
+def test_a_state_manager_returning_none_is_an_error_naming_it(monkeypatch):
+    def forgets_to_return(x):
+        x + 1
+
+    agents = {"A": [sm("(prev!(x),)", "y", forgets_to_return), *CLOCK]}
+    sim = build(monkeypatch, agents, INIT)
+    with pytest.raises(ValueError, match="agent A: forgets_to_return returned None"):
+        sim.simulate(iterations=1)
+
+
+def test_root_reads_this_steps_state_and_prev_root_the_snapshot(monkeypatch):
+    seen = {}
+
+    def spy(now, before):
+        seen["now"], seen["before"] = copy.deepcopy(now), before
+        return 0.0
+
+    agents = {
+        "A": [
+            sm("(prev!(x),)", "a", lambda x: x + 1),
+            sm("(root!, prev!(root!),)", "b", spy),
+            *CLOCK,
+        ]
+    }
+    build(monkeypatch, agents, INIT).simulate(iterations=1)
+    assert seen["now"] == {"A": {"a": 2.0}}
+    assert seen["before"] == INIT["A"]
+
+
+def test_agent_queries_read_the_other_agents_snapshot(monkeypatch):
+    init = {"A": INIT["A"], "B": {**INIT["A"], "x": 7.0}}
+    agents = {
+        "A": [sm("(agent!(B).x,)", "x", lambda bx: bx * 2), *CLOCK],
+        "B": [sm("(prev!(x),)", "x", lambda x: x + 1), *CLOCK],
+    }
+    sim = build(monkeypatch, agents, init)
+    sim.simulate(iterations=2)
+    # A reads B's committed state: 7 at step 1, 8 at step 2.
+    assert [frame["A"]["x"] for _, _, frame in sim.store.store[1:] if "A" in frame] == [14.0, 16.0]
 
 
 def test_produced_field_access_creates_the_nested_dict(monkeypatch):
@@ -170,12 +242,6 @@ def test_initial_state_is_stored_as_the_first_frame(monkeypatch):
     sim = build(monkeypatch, agents, INIT)
     low, high, frame = sim.store.store[0]
     assert low < high == 0 and frame == INIT
-
-
-CLOCK = [
-    sm("(prev!(time), prev!(timeStep),)", "time", lambda t, dt: t + dt),
-    sm("(prev!(timeStep),)", "timeStep", lambda dt: dt),
-]
 
 
 def test_on_frame_is_called_once_per_committed_step_in_order(monkeypatch):

@@ -3,8 +3,10 @@
 import json
 import subprocess
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from functools import reduce
 from operator import __or__
+from typing import Any
 
 from modsim import body_agents
 from settings import query_parser_bin
@@ -49,6 +51,203 @@ def parse_queries(queries: Iterable[str]) -> dict[str, dict]:
     return dict(zip(unique, asts, strict=True))
 
 
+# A query compiled to a function. Getters return the query's value from the step's inputs (the
+# shared snapshot `universe`, and `state`, what this step has produced so far), or None when it
+# isn't produced yet. Setters store a state manager's result into `state`.
+Getter = Callable[[dict, dict], Any]
+Setter = Callable[[dict, dict, Any], None]
+FieldPath = tuple[str, ...]
+
+
+def compile_get(agent_id: str, query: dict, prev: bool = False) -> Getter:
+    """Turn a consumed query's AST into a getter, so steps stop walking the AST on every read."""
+    match query["kind"]:
+        case "Base":
+            name = query["content"]
+            if prev:
+                return lambda universe, state: universe[agent_id][name]
+            return lambda universe, state: state.get(agent_id, {}).get(name)
+        case "Prev":
+            return compile_get(agent_id, query["content"], prev=True)
+        case "Root":
+            if prev:
+                return lambda universe, state: universe[agent_id]
+            return lambda universe, state: state
+        case "Agent":
+            other = query["content"]
+            return lambda universe, state: universe[other]
+        case "Access":
+            base, field = (
+                compile_get(agent_id, query["content"]["base"], prev),
+                query["content"]["field"],
+            )
+
+            def access(universe: dict, state: dict) -> Any:
+                value = base(universe, state)
+                return None if value is None else value.get(field)
+
+            return access
+        case "Tuple":
+            parts = [compile_get(agent_id, q, prev) for q in query["content"]]
+
+            def items(universe: dict, state: dict) -> list | None:
+                values = []
+                for part in parts:
+                    value = part(universe, state)
+                    if value is None:
+                        return None
+                    values.append(value)
+                return values
+
+            return items
+    raise ValueError(f"unknown query kind {query['kind']!r}")
+
+
+def compile_put(agent_id: str, query: dict) -> Setter:
+    """Turn a produced query's AST into a setter: only this agent's current fields are writable."""
+    match query["kind"]:
+        case "Base":
+            name = query["content"]
+
+            def put_field(universe: dict, state: dict, value: Any) -> None:
+                state.setdefault(agent_id, {})[name] = value
+
+            return put_field
+        case "Access":
+            base_query, field = query["content"]["base"], query["content"]["field"]
+            get_base, put_base = (
+                compile_get(agent_id, base_query),
+                compile_put(agent_id, base_query),
+            )
+
+            def put_nested(universe: dict, state: dict, value: Any) -> None:
+                base = get_base(universe, state)
+                if base is None:
+                    base = {}
+                    put_base(universe, state, base)
+                base[field] = value
+
+            return put_nested
+        case "Root" | "Agent":
+            return lambda universe, state, value: None
+        case "Prev":
+            raise ValueError(f"Cannot produce prev query {query}")
+        case "Tuple":
+            raise ValueError("Tuple production not yet implemented")
+    raise ValueError(f"unknown query kind {query['kind']!r}")
+
+
+def needed_paths(query: dict, prev: bool = False) -> set[FieldPath]:
+    """The current-step fields a query reads, as paths like ("pos", "x"). `prev!`, `agent!` and
+    `root!` read the snapshot or whatever exists, so they never wait on another state manager."""
+    match query["kind"]:
+        case "Base":
+            return set() if prev else {(query["content"],)}
+        case "Prev":
+            return needed_paths(query["content"], prev=True)
+        case "Access":
+            field = query["content"]["field"]
+            return {p + (field,) for p in needed_paths(query["content"]["base"], prev)}
+        case "Tuple":
+            return set().union(*(needed_paths(q, prev) for q in query["content"]))
+    return set()
+
+
+def produced_path(query: dict) -> FieldPath | None:
+    match query["kind"]:
+        case "Base":
+            return (query["content"],)
+        case "Access":
+            base = produced_path(query["content"]["base"])
+            return None if base is None else base + (query["content"]["field"],)
+    return None
+
+
+def overlaps(a: FieldPath, b: FieldPath) -> bool:
+    """Producing one path makes the other readable when one is a prefix of the other: producing
+    `pos` provides `pos.x`, and producing `pos.x` makes `pos` exist."""
+    n = min(len(a), len(b))
+    return a[:n] == b[:n]
+
+
+@dataclass(frozen=True, slots=True)
+class CompiledStateManager:
+    name: str
+    func: Callable[..., Any]
+    queries: tuple[str, ...]  # the consumed queries' source, for error messages
+    inputs: tuple[Getter, ...]
+    put: Setter
+    needs: frozenset[FieldPath]
+    provides: FieldPath | None
+
+
+def compile_state_manager(agent_id: str, sm: dict, asts: dict[str, dict]) -> CompiledStateManager:
+    name = getattr(sm["function"], "__name__", repr(sm["function"]))
+    consumed = asts[sm["consumed"]]
+    if consumed["kind"] != "Tuple":
+        raise ValueError(
+            f"agent {agent_id}: consumed query of {name} ({sm['consumed']!r}) must be a tuple,"
+            " e.g. (x,)"
+        )
+    produced = asts[sm["produced"]]
+    return CompiledStateManager(
+        name=name,
+        func=sm["function"],
+        queries=tuple(_source(q) for q in consumed["content"]),
+        inputs=tuple(compile_get(agent_id, q) for q in consumed["content"]),
+        put=compile_put(agent_id, produced),
+        needs=frozenset(needed_paths(consumed)),
+        provides=produced_path(produced),
+    )
+
+
+def _source(query: dict) -> str:
+    """A compact rendering of a query AST, for error messages."""
+    match query["kind"]:
+        case "Base":
+            return query["content"]
+        case "Agent":
+            return f"agent!({query['content']})"
+        case "Prev":
+            return f"prev!({_source(query['content'])})"
+        case "Root":
+            return "root!"
+        case "Access":
+            return f"{_source(query['content']['base'])}.{query['content']['field']}"
+        case "Tuple":
+            return "(" + ", ".join(_source(q) for q in query["content"]) + ",)"
+    return str(query)
+
+
+def schedule(agent_id: str, sms: list[CompiledStateManager]) -> list[CompiledStateManager]:
+    """The order a step runs its state managers in, fixed once at build.
+
+    This is the dependency fixpoint each step used to re-run: sweep the list in order, running every
+    manager whose inputs are available (including ones produced earlier in the same sweep), until
+    all have run. Same order as before, so results are bit-identical; a sweep that runs nothing is
+    a dependency cycle or a field nobody produces.
+    """
+    order: list[CompiledStateManager] = []
+    produced: list[FieldPath] = []
+    remaining = list(sms)
+    while remaining:
+        waiting = []
+        for sm in remaining:
+            if all(any(overlaps(need, p) for p in produced) for need in sm.needs):
+                order.append(sm)
+                if sm.provides is not None:
+                    produced.append(sm.provides)
+            else:
+                waiting.append(sm)
+        if len(waiting) == len(remaining):
+            raise Exception(
+                f"No progress made while evaluating statemanagers for agent {agent_id}. "
+                f"Remaining statemanagers: {[sm.name for sm in remaining]}"
+            )
+        remaining = waiting
+    return order
+
+
 class Simulator:
     """
     A Simulator is used to simulate the propagation of agents in the universe.
@@ -89,20 +288,16 @@ class Simulator:
         store[-999999999, 0] = init
         self.init = init
         self.times = {agentId: state["time"] for agentId, state in init.items()}
-        self.sim_graph = {}
         if agents is None:
             agents = body_agents(list(init))
         asts = parse_queries(
             q for sms in agents.values() for sm in sms for q in (sm["consumed"], sm["produced"])
         )
-        for agentId, sms in agents.items():
-            agent = []
-            for sm in sms:
-                consumed = asts[sm["consumed"]]["content"]
-                produced = asts[sm["produced"]]
-                func = sm["function"]
-                agent.append({"func": func, "consumed": consumed, "produced": produced})
-            self.sim_graph[agentId] = agent
+        # Each agent's state managers, compiled and in the order a step runs them.
+        self.sim_graph: dict[str, list[CompiledStateManager]] = {
+            agent_id: schedule(agent_id, [compile_state_manager(agent_id, sm, asts) for sm in sms])
+            for agent_id, sms in agents.items()
+        }
 
     def read(self, t):
         """Every agent's last committed state at time `t` (ranges ending at `t`), merged."""
@@ -112,102 +307,23 @@ class Simulator:
             data = []
         return reduce(__or__, data, {})  # combine all data into one dictionary
 
-    def step(self, agentId, universe):
-        """Run an Agent for a single step."""
-        state = dict()
-        sms = []
+    def step(self, agentId: str, universe: dict) -> dict:
+        """Run an agent for a single step: its state managers in their scheduled order."""
+        state: dict = {}
         for sm in self.sim_graph[agentId]:
-            sms.append((agentId, sm))
-        while sms:
-            next_sms = []
-            for agentId, sm in sms:
-                if self.run_sm(agentId, sm, universe, state) is None:
-                    next_sms.append((agentId, sm))
-            if len(sms) == len(next_sms):
-                remaining = [sm["func"].__name__ for (agentId, sm) in sms]
-                raise Exception(
-                    f"No progress made while evaluating statemanagers for agent {agentId}. "
-                    f"Remaining statemanagers: {remaining}"
-                )
-            sms = next_sms
+            args = []
+            for i, get in enumerate(sm.inputs):
+                value = get(universe, state)
+                if value is None:
+                    raise LookupError(
+                        f"agent {agentId}: {sm.name} input {i} ({sm.queries[i]}) has no value"
+                    )
+                args.append(value)
+            result = sm.func(*args)
+            if result is None:
+                raise ValueError(f"agent {agentId}: {sm.name} returned None")
+            sm.put(universe, state, result)
         return state
-
-    def run_sm(self, agentId, sm, universe, newState):
-        """Run a State Manager for a single step."""
-        inputs = []
-        for q in sm["consumed"]:
-            found = self.find(agentId, q, universe, newState)
-            if found is None:
-                return None
-            inputs.append(found)
-        res = sm["func"](*inputs)
-        self.put(agentId, sm["produced"], universe, newState, res)
-        return res
-
-    def find(self, agentId, query, universe, newState: dict, prev=False):
-        """Find consumed data to pass to a State Manager."""
-        # NOTE: queries are interpreted at runtime here
-        match query["kind"]:
-            case "Base":
-                if prev:
-                    return universe[agentId][query["content"]]
-                agentState = newState.get(agentId)
-                if agentState is None:
-                    return None
-                return agentState.get(query["content"])
-            case "Prev":
-                return self.find(agentId, query["content"], universe, newState, prev=True)
-            case "Root":
-                if prev:
-                    return universe[agentId]
-                return newState
-            case "Agent":
-                # agent always gets the previous state
-                return universe[query["content"]]
-            case "Access":
-                base = self.find(agentId, query["content"]["base"], universe, newState, prev)
-                if base is None:
-                    return None
-                return base.get(query["content"]["field"])
-            case "Tuple":
-                res = []
-                for q in query["content"]:
-                    found = self.find(agentId, q, universe, newState, prev)
-                    if found is None:
-                        return None
-                    res.append(found)
-                return res
-            case _:
-                return None
-
-    def put(self, agentId, query, universe, newState: dict, data):
-        """Put produced data into the universe."""
-        match query["kind"]:
-            case "Base":
-                agentState = newState.get(agentId)
-                if agentState is None:
-                    agentState = {}
-                    newState[agentId] = agentState
-                agentState[query["content"]] = data
-            case "Prev":
-                raise Exception(f"Cannot produce prev query {query}")
-            case "Root":
-                pass
-            case "Agent":
-                res = universe[query["content"]]
-                if res is None:
-                    res = {}
-                    universe[query["content"]] = res
-                return res
-            case "Access":
-                baseQuery = query["content"]["base"]
-                base = self.find(agentId, baseQuery, universe, newState)
-                if base is None:
-                    base = {}
-                    self.put(agentId, baseQuery, universe, newState, base)
-                base[query["content"]["field"]] = data
-            case "Tuple":
-                raise Exception("Tuple production not yet implemented")
 
     def simulate(self, iterations: int = 500, on_frame: OnFrame | None = None):
         """Simulate the universe for a given number of iterations.
