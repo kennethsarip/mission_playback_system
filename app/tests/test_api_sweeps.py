@@ -1,5 +1,6 @@
 """POST /sweeps and GET /sweeps/{id}: one run per value of one scenario parameter (CLAUDE.md §8)."""
 
+import threading
 import uuid
 
 import psycopg
@@ -8,8 +9,11 @@ from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
 
 import api.sweeps
+import worker as worker_module
 from db.models import Run, RunStatus, Sweep
 from db.notify import RUNS_QUEUED, listen_url
+from tests.test_api_stream import EventReader
+from worker import Worker
 
 EARTH = {"position": {"x": 0, "y": 0, "z": 0}, "velocity": {"x": 0, "y": 0, "z": 0}, "mass": 1}
 MOON = {
@@ -222,3 +226,103 @@ def test_get_an_unknown_sweep_is_404(client):
     resp = client.get(f"/sweeps/{uuid.uuid4()}")
     assert resp.status_code == 404
     assert resp.get_json() == {"error": "not found"}
+
+
+# GET /sweeps/{id}/stream
+
+
+def open_sweep_stream(client, sweep_id: str) -> EventReader:
+    resp = client.get(f"/sweeps/{sweep_id}/stream", buffered=False)
+    assert resp.status_code == 200
+    assert resp.mimetype == "text/event-stream"
+    return EventReader(resp)
+
+
+def statuses(event: tuple) -> list[str]:
+    _, name, data = event
+    assert name == "runs"
+    return [r["status"] for r in data["runs"]]
+
+
+def small_sweep(client, n: int = 2) -> dict:
+    body = sweep_body(values=VALUES[:n], iterations=3)
+    return client.post("/sweeps", json=body).get_json()
+
+
+def drain_queue(engine: Engine, batch_steps: int = 100) -> None:
+    w = Worker(engine, "w1", batch_steps=batch_steps)
+    while w.run_once():
+        pass
+
+
+def test_the_stream_of_a_finished_sweep_sends_its_runs_then_done(client, engine):
+    created = small_sweep(client)
+    drain_queue(engine)
+    events = open_sweep_stream(client, created["id"]).until_end()
+    assert [e[1] for e in events] == ["runs", "done"]
+    runs = events[0][2]["runs"]
+    assert [r["id"] for r in runs] == created["run_ids"]  # value order, as GET /sweeps/{id}
+    assert statuses(events[0]) == ["succeeded", "succeeded"]
+    assert all(r["stats"] is not None for r in runs)  # summaries carry the stats
+
+
+def test_the_stream_follows_every_status_change_until_all_runs_finish(client, engine):
+    created = small_sweep(client)
+    reader = open_sweep_stream(client, created["id"])
+    assert statuses(reader.next()) == ["queued", "queued"]
+    # One step per batch: every step notifies, and a frames-only notification must send nothing.
+    worker = threading.Thread(target=drain_queue, args=(engine, 1))
+    worker.start()
+    events = reader.until_end()
+    worker.join()
+    updates = [statuses(e) for e in events if e[1] == "runs"]
+    assert updates[-1] == ["succeeded", "succeeded"]
+    assert events[-1][1:] == ("done", {})
+    # Only changes are sent, and a run never goes backwards.
+    assert all(a != b for a, b in zip(updates, updates[1:], strict=False))
+    order = ["queued", "running", "succeeded"]
+    for i in range(2):
+        seen = [u[i] for u in [["queued", "queued"], *updates]]
+        assert seen == sorted(seen, key=order.index)
+
+
+def test_a_status_change_wakes_the_stream_at_once(app, client, engine):
+    # A long keepalive: only a run's NOTIFY can wake the stream within the deadline below.
+    app.config.update(SSE_KEEPALIVE_SECONDS=60)
+    created = small_sweep(client)
+    reader = open_sweep_stream(client, created["id"])
+    assert statuses(reader.next()) == ["queued", "queued"]
+    events = []
+    watcher = threading.Thread(target=lambda: events.extend(reader.until_end()), daemon=True)
+    watcher.start()
+    for run_id in created["run_ids"]:
+        assert client.post(f"/runs/{run_id}/cancel").status_code == 202
+    watcher.join(timeout=10)
+    assert not watcher.is_alive(), "the stream wasn't woken by the runs' notifications"
+    assert statuses(events[-2]) == ["cancelled", "cancelled"]
+
+
+def test_cancelled_runs_count_as_finished(client, engine):
+    created = small_sweep(client)
+    for run_id in created["run_ids"]:
+        client.post(f"/runs/{run_id}/cancel")
+    events = open_sweep_stream(client, created["id"]).until_end()
+    assert statuses(events[0]) == ["cancelled", "cancelled"]
+    assert events[-1][1] == "done"
+
+
+def test_a_failed_run_counts_as_finished(client, engine, monkeypatch):
+    def explode(scenario, iterations, on_frame, **_):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(worker_module, "simulate", explode)
+    created = small_sweep(client)
+    drain_queue(engine)
+    events = open_sweep_stream(client, created["id"]).until_end()
+    assert statuses(events[0]) == ["failed", "failed"]
+    assert events[-1][1] == "done"
+
+
+def test_the_stream_of_an_unknown_sweep_is_404(client):
+    resp = client.get(f"/sweeps/{uuid.uuid4()}/stream")
+    assert resp.status_code == 404

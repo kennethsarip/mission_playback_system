@@ -229,6 +229,7 @@ type Problem = { error: string; detail?: unknown };                             
 | `POST /runs/{id}/cancel` | — | `202 RunSummary`. Queued → `cancelled` at once; running → stops within one batch; finished → no-op · `404` |
 | `POST /sweeps` | `{base, param_path e.g. "agents.Body2.velocity.y", values: number[2..20], iterations?, seed?}` | `202 {id, run_ids}` (in `values` order) + `Location` · `422`: `param_path` must be `agents.<id>.mass` or `agents.<id>.position\|velocity.x\|y\|z` of an agent in `base`; `values` distinct; a value giving an invalid scenario → path `values.<i>`. All runs or none are created |
 | `GET /sweeps/{id}` | — | `200 {id, param_path, values, runs: RunSummary[]}`, `runs[i]` used `values[i]` · `404` |
+| `GET /sweeps/{id}/stream` | — | SSE: `event: runs` with `{runs: RunSummary[]}` (same order) on connect and whenever a run's status changes; `event: done` with `{}` once every run is finished; `: keepalive` every 15 s · `404`. One connection for the whole sweep (browsers allow ~6 per host); no `Last-Event-ID`, each `runs` event is the full state |
 | legacy `GET/POST /simulation` | upstream shape | Kept working until M9.2 |
 
 **SSE events:**
