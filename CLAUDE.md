@@ -126,9 +126,10 @@ web/src/                React app. config.ts holds API_URL from VITE_API_URL · 
   api/                  types.ts (mirrors §8) · client.ts (the only HTTP code; errors → ApiError/Problem)
   scenario/draft.ts     builder form model: validation, 422 placement (pure)
   playback/             runBuffer.ts (frames by step, outside React) · clock.ts (pure) · series.ts (thinning, derived values)
-  hooks/                useScenarioBuilder · useRunStream (SSE) · useBufferVersion · usePlaybackClock · useRunPlayback · useThrottled
-  pages/                ScenarioBuilderPage (/) · PlaybackPage (/runs/:id)
-  components/           AgentFields · TextInput · PlaybackControls · TrajectoryPlot · TimeSeriesPlot
+  history/format.ts     run-list display rules: drift formatting + HIGH_DRIFT threshold, body labels (pure)
+  hooks/                useScenarioBuilder · useRunStream (SSE) · useBufferVersion · usePlaybackClock · useRunPlayback · useThrottled · useRunHistory (cursor pages)
+  pages/                ScenarioBuilderPage (/) · HistoryPage (/runs) · PlaybackPage (/runs/:id)
+  components/           AgentFields · TextInput · PlaybackControls · TrajectoryPlot · TimeSeriesPlot · StatusBadge
   test/                 FakeEventSource for hook/page tests
 scripts/worktree.sh     Creates a worktree for a parallel step (§12)
 docker-compose.dev.yml  `make dev` override: source mounts, gunicorn --reload, Vite dev server
@@ -206,10 +207,10 @@ type Scenario = { agents: Record<string, AgentInit> };                          
 type RunStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
 type RunSummary = { id: string; status: RunStatus; created_at: string; started_at: string|null; finished_at: string|null;
   agent_ids: string[]; iterations: number; seed: number; sweep_id: string|null;
-  progress: { frames_written: number; t_max: number|null } };
-type Run = RunSummary & { scenario: Scenario; error: string|null;
+  progress: { frames_written: number; t_max: number|null };
   stats: { energy_drift_rel: number; closest_approach: { agents: [string, string]; distance: number; t: number } | null } | null };
-// stats: set when a run succeeds or is cancelled (over the frames kept), null while running or if it failed.
+type Run = RunSummary & { scenario: Scenario; error: string|null };
+// stats (in the summary since M7.3, so lists can rank runs): set when a run succeeds or is cancelled (over the frames kept), null while running or if it failed.
 // energy_drift_rel = |E_end − E0| / |E0| (absolute change if E0 = 0). closest_approach is null for a single body.
 type Frame = { seq: number; agent_id: string; step: number; t_start: number; t_end: number; state: AgentInit & { time: number; timeStep: number } };
 type Problem = { error: string; detail?: unknown };                              // body of every 4xx/5xx
@@ -306,7 +307,7 @@ varied (e.g. the Moon's starting speed), with the results compared. This is a sm
 |---|---|---|---|
 | M7.1 | **Run quality stats.** A pure function computes energy drift (total energy at start vs end, a numerical-accuracy score) and the closest approach between any two bodies. The worker accumulates it while streaming, so it never reloads the run, and stores it on the run | Tested against a 2-body case with a known answer | ✅ |
 | M7.2 | **Sweeps API.** `POST /sweeps` takes a base scenario, a parameter path such as `agents.Moon.velocity.y`, and 2–20 values, and creates one run per value in a single transaction (all or nothing). `GET /sweeps/{id}` returns them | An unknown parameter path → 422, and no runs are created | ✅ |
-| M7.3 | **History page** (`/runs`). A paginated table: status, bodies, created, iterations, energy drift, link to playback | Empty, loading and error states all handled | ☐ |
+| M7.3 | **History page** (`/runs`). A paginated table: status, bodies, created, iterations, energy drift, link to playback | Empty, loading and error states all handled | ✅ |
 | M7.4 | **Compare** (`/compare?a=…&b=…`). Two streams driven by one playback clock, trajectories overlaid in different styles | The two runs stay in sync while scrubbing | ☐ |
 | M7.5 | **Sweep UI.** Pick a parameter from the scenario's fields, enter values (or a start/stop/count helper), launch, then see small trajectory thumbnails per value plus a chart of a stat vs the parameter | Works on a 5-value sweep | ☐ |
 

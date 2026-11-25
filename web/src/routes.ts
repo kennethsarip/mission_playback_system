@@ -1,5 +1,6 @@
 export const Routes = {
   BUILDER: '/',
+  HISTORY: '/runs',
   RUN: '/runs/:id',
 };
 

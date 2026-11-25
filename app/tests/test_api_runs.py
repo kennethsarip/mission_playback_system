@@ -96,6 +96,18 @@ def test_get_run_returns_the_full_run(client):
     assert run["error"] is None and run["stats"] is None
 
 
+def test_list_items_carry_each_runs_stats(client, engine):
+    agents = {"Earth": DEFAULT_SCENARIO["Body1"], "Moon": DEFAULT_SCENARIO["Body2"]}
+    done = client.post("/runs", json={"scenario": {"agents": agents}, "iterations": 3}).get_json()
+    Worker(engine, "w1").run_once()
+    queued = client.post("/runs", json={"scenario": {"agents": agents}}).get_json()
+    assert queued["stats"] is None  # the POST response is a summary too
+    items = {r["id"]: r for r in client.get("/runs").get_json()["items"]}
+    assert items[queued["id"]]["stats"] is None
+    assert items[done["id"]]["stats"] == client.get(f"/runs/{done['id']}").get_json()["stats"]
+    assert items[done["id"]]["stats"]["closest_approach"]["agents"] == ["Earth", "Moon"]
+
+
 def test_get_run_returns_the_stats_of_a_finished_run(client, engine):
     agents = {"Earth": DEFAULT_SCENARIO["Body1"], "Moon": DEFAULT_SCENARIO["Body2"]}
     body = {"scenario": {"agents": agents}, "iterations": 3}

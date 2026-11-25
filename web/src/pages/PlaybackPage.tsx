@@ -1,9 +1,10 @@
-import { Badge, Box, Button, Callout, Flex, Grid, Heading, Text } from '@radix-ui/themes';
+import { Box, Button, Callout, Flex, Grid, Heading, Text } from '@radix-ui/themes';
 import { useCallback, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from 'api/client';
-import { FINISHED, type RunStatus } from 'api/types';
+import { FINISHED } from 'api/types';
 import PlaybackControls from 'components/PlaybackControls';
+import StatusBadge from 'components/StatusBadge';
 import TimeSeriesPlot from 'components/TimeSeriesPlot';
 import TrajectoryPlot from 'components/TrajectoryPlot';
 import { useRunPlayback } from 'hooks/useRunPlayback';
@@ -16,14 +17,6 @@ import { Routes } from 'routes';
 const REDRAW_MS = 50;
 /** The time-series panels show the last this-many seconds of 1× playback. */
 const WINDOW_SECONDS = 10;
-
-const STATUS_COLOR: Record<RunStatus, 'gray' | 'blue' | 'green' | 'red' | 'amber'> = {
-  queued: 'gray',
-  running: 'blue',
-  succeeded: 'green',
-  failed: 'red',
-  cancelled: 'amber',
-};
 
 const speedValues = (b: RunBuffer, steps: number[]) => b.series.map((s) => speeds(s, steps));
 
@@ -83,6 +76,7 @@ export default function PlaybackPage() {
               Cancel run
             </Button>
           )}
+          <Link to={Routes.HISTORY}>History</Link>
           <Link to={Routes.BUILDER}>New simulation</Link>
         </Flex>
       </Flex>
@@ -90,7 +84,7 @@ export default function PlaybackPage() {
       <Flex gap="3" align="center" mb="3" wrap="wrap">
         {/* Announced to screen readers when it changes; the frame count below is not. */}
         <Text role="status" aria-live="polite">
-          Status: <Badge color={STATUS_COLOR[p.status]}>{p.status}</Badge>
+          Status: <StatusBadge status={p.status} />
         </Text>
         <Text size="2" color="gray">
           {run.agent_ids.length} agents · {buffer.prefix.toLocaleString()} of{' '}
