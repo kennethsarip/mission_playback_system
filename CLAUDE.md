@@ -238,7 +238,8 @@ then sends `done`. Clients dedupe by `seq`.
   `sim_graph`: sweep the list, run whatever's inputs are produced, repeat. A sweep that runs nothing is a deadlock
   error, raised at build, as are producing `prev!`/a tuple and a non-tuple `consumed`.
 - **Run:** `simulate()` loops over agents. For each, it reads the universe snapshot at its time t with
-  `store.before(t)` (every agent's last committed state, ranges with `low < t ≤ high`). Then `step()` runs the
+  `store.before(t)` (every agent's last committed state, ranges with `low < t ≤ high`), once per round when all agents
+  share t (lockstep), since steps committed this round start at t and are excluded. Then `step()` runs the
   agent's compiled state managers in their scheduled order. An input with no value, or a manager returning `None`,
   is an error naming it. The result is written as `store[t, t_next] = newState`.
 - **Physics (`modsim.py`):** drift-kick-drift leapfrog. Each body computes every body's half-step position from the
@@ -301,7 +302,7 @@ flamegraphs · debug server as root in ~1 GB images → gunicorn as a non-root u
 | M6.5 | **Production containers.** API already on gunicorn since M4.5 (no `--debug`); worker separate, healthchecks with `depends_on: service_healthy`. Images are multi-stage: Rust compiled in a builder, shipped on `python:3.12-slim` without compilers. A non-root `USER`. The web image serves a static build via unprivileged nginx. Hot-reload dev mode moves to a compose override (`make dev`) | `id -u` ≠ 0 in every container. Image sizes before/after in §11 | ☐ |
 | M6.6 | **Worker wakes on new runs.** `POST /runs` sends `NOTIFY runs_queued` in its insert transaction. The worker `LISTEN`s and claims at once instead of polling every 1 s, which is most of today's first-frame latency. The poll stays as a slow fallback for reclaimed runs and missed notifications | Queue wait (`created_at` → `started_at`) before/after in §11 | ☐ |
 | M6.7 | **Compile each agent's step at build time.** Today `step()` re-runs the dependency fixpoint every step and `find()` walks the query AST on every call. `Simulator.__init__` runs the fixpoint once to fix each agent's state-manager order (same deadlock error, now raised at build) and turns each query AST into a closure. Same scheduler semantics and query language | Frames bit-identical to before for every preset. Step cost before/after in §11 | ✅ |
-| M6.8 | **One snapshot read per round.** Bodies are in lockstep, so each round they all read the same universe, yet `simulate()` calls `read(t)` and merges N dicts for every agent, O(N²) per round. Read once per round when all agents share `t`, and per agent otherwise | Frames bit-identical. 8/32-body step cost before/after in §11 | ☐ |
+| M6.8 | **One snapshot read per round.** Bodies are in lockstep, so each round they all read the same universe, yet `simulate()` calls `read(t)` and merges N dicts for every agent, O(N²) per round. Read once per round when all agents share `t`, and per agent otherwise | Frames bit-identical. 8/32-body step cost before/after in §11 | ✅ |
 | M6.9 | **Timestep once per round.** Every body repeats the all-pairs free-fall minimum, so the dt costs O(N³) per round (32 bodies: 433 µs/step vs 215 µs for M4's numpy version). A `Clock` agent computes it once from the snapshot and bodies read `agent!(Clock).timeStep`. `agent!` reads the previous snapshot, so the clock produces the *next* round's dt. Not exposed as a body: §8 is updated first if any response changes | Lockstep + energy tests pass for 2/8/32 bodies. 32-body step cost before/after in §11 | ☐ |
 
 M6.6–M6.9 follow the rule "measure before optimising": each starts from an M6.4 profile. Any whose target is under 10% of
@@ -376,6 +377,7 @@ Append rows; never edit old ones. The rows below are the original code's baselin
 | 2026-11-24 | M6.4 | M6.6–M6.9 gate: shares of `simulate()`, 2 bodies × 50000 / 32 bodies × 500 | same, on `after-2-bodies-50000` / `after-32-bodies-500` | `find` 30.6 / 6.6% self · `run_sm` 14.1 / 6.9% · `read` 14.7 / 10.2% incl · `timestep_manager` 6.9 / 62.6% |
 | 2026-11-24 | M6.7 | step cost, old engine (`e009184`) vs compiled, 2 / 8 / 32 bodies × 2000 iterations, best of 5, two alternating rounds | `bench.py step 2 8 32 --iterations 2000 --repeat 5` in a worktree of each | 8.9–9.6 / 20.5–22.0 / 124–128 → **6.8–7.0 / 17.5–18.1 / 122–125 µs** per body-step (−25% / −16% / ~0%: 32 bodies is dominated by the timestep, M6.9) |
 | 2026-11-24 | M6.7 | frames unchanged | `tests/test_sim_golden.py`: SHA-256 of every frame for 3 presets + an 8-body ring, 300 iterations | bit-identical |
+| 2026-11-24 | M6.8 | step cost, per-agent reads (`6d3f400`) vs one read per lockstep round, same method as M6.7 | same | 6.6–6.7 / 19.8–20.2 / 123–128 → **6.0–6.1 / 15.0–15.2 / 107–113 µs** per body-step (−9% / −24% / −11%); golden frames unchanged |
 
 ## 12. Working process
 

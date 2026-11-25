@@ -332,11 +332,18 @@ class Simulator:
         after the step is stored. It lets callers stream results while the run is computing; an
         exception it raises stops the run.
         """
+        everyone = set(self.init)
         for _ in range(iterations):
+            # In lockstep (every agent at the same t) one read serves the whole round: a step
+            # committed this round covers [t, t_next), which a read at t excludes (low < t), so
+            # every agent would read the same snapshot. Off lockstep, an agent that is behind can
+            # commit a step spanning another's t mid-round, so each agent reads for itself.
+            times = set(self.times.values())
+            shared = self.read(times.pop()) if len(times) == 1 else None
             for agentId in self.init:
                 t = self.times[agentId]
-                universe = self.read(t)
-                if set(universe) == set(self.init):
+                universe = shared if shared is not None else self.read(t)
+                if universe.keys() == everyone:
                     newState = self.step(agentId, universe)
                     t_next = newState[agentId]["time"]
                     self.store[t, t_next] = newState

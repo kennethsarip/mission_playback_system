@@ -288,3 +288,33 @@ def test_without_history_the_store_stays_small_and_the_results_are_identical(mon
     lean.simulate(50, on_frame=record)
     assert without == with_history
     assert max(sizes) <= 2 * len(init) + 1
+
+
+def count_reads(monkeypatch, sim: Simulator) -> list[float]:
+    """Record the time of every snapshot read the simulator makes from its store."""
+    times: list[float] = []
+    real_before = sim.store.before
+
+    def before(t):
+        times.append(t)
+        return real_before(t)
+
+    monkeypatch.setattr(sim.store, "before", before)
+    return times
+
+
+def test_agents_in_lockstep_share_one_snapshot_read_per_round(monkeypatch):
+    init = {a: INIT["A"] for a in "ABC"}
+    sim = build(monkeypatch, {a: CLOCK for a in "ABC"}, init)
+    reads = count_reads(monkeypatch, sim)
+    sim.simulate(iterations=4)
+    assert reads == [0.0, 1.0, 2.0, 3.0]
+
+
+def test_agents_at_different_times_each_read_their_own_snapshot(monkeypatch):
+    """A takes steps of 1 and B steps of 2, so from round 2 on they read at different times."""
+    init = {"A": INIT["A"], "B": {**INIT["A"], "timeStep": 2.0}}
+    sim = build(monkeypatch, {"A": CLOCK, "B": CLOCK}, init)
+    reads = count_reads(monkeypatch, sim)
+    sim.simulate(iterations=3)
+    assert reads == [0.0, 1.0, 2.0, 2.0, 4.0]
