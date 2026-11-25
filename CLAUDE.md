@@ -73,7 +73,7 @@ the playback clock lets users control time · tracing and profiles *prove* the s
 | Backend | Whole run runs inside the request; saved as one JSON string in one SQLite row; only the latest run is retrievable | `app/app.py` | ✅ M3, M4 |
 | Platform | No CI, no lint, no tests beyond doctests (which run on import); `flask run --debug` as root | `app/Dockerfile`, `app/store.py` | CI/lint/tests ✅ M1 · containers M6 |
 | Security | 24 known-vulnerable npm packages (2 critical, 14 high) + 3 advisories in `flask-cors` 5.0.1 | §11 | ✅ M1.6 (now 0) |
-| Frontend | Body1/Body2 hardcoded (~200 duplicated lines); results only after completion; no loading/error states | `web/src/*.tsx` | M5 (dead `agentId == "time"` check ✅ removed in M1) |
+| Frontend | Body1/Body2 hardcoded (~200 duplicated lines); results only after completion; no loading/error states | `web/src/*.tsx` | ✅ M5 (dead `agentId == "time"` check removed in M1) |
 
 *A "vulnerability" is a publicly disclosed security flaw (CVE/advisory) in a specific version of a third-party
 package. Upgrading to a patched version removes it. Notable ones here: XSS in the Plotly/MapLibre charting stack;
@@ -118,8 +118,14 @@ app/                    Python backend
   gunicorn.conf.py      API server: gthread workers (each SSE stream holds a thread)
   (planned) stats.py telemetry.py
 queries/                Rust query parser: LALRPOP grammar → JSON AST on stdout
-web/src/                React app. config.ts holds API_URL from VITE_API_URL
-  (planned) api/ hooks/ components/ pages/
+web/src/                React app. config.ts holds API_URL from VITE_API_URL · routes.ts · index.tsx (router)
+  api/                  types.ts (mirrors §8) · client.ts (the only HTTP code; errors → ApiError/Problem)
+  scenario/draft.ts     builder form model: validation, 422 placement (pure)
+  playback/             runBuffer.ts (frames by step, outside React) · clock.ts (pure) · series.ts (thinning, derived values)
+  hooks/                useScenarioBuilder · useRunStream (SSE) · useBufferVersion · usePlaybackClock · useRunPlayback · useThrottled
+  pages/                ScenarioBuilderPage (/) · PlaybackPage (/runs/:id)
+  components/           AgentFields · TextInput · PlaybackControls · TrajectoryPlot · TimeSeriesPlot
+  test/                 FakeEventSource for hook/page tests
 scripts/worktree.sh     Creates a worktree for a parallel step (§12)
 scripts/mutate.py       Mutation check: proves a test fails when its behavior breaks (§13)
 Makefile                lint / test / audit / check / fmt / up (§6)
@@ -244,12 +250,11 @@ then sends `done`. Clients dedupe by `seq`.
 ## 10. Build plan
 
 Completed milestones are moved out of this section into [`BUILT_HISTORY.md`](BUILT_HISTORY.md) when they merge
-(M0–M4 and T1 so far). What remains is below. Each milestone ends with something that works end-to-end, is built on
+(M0–M5 and T1 so far). What remains is below. Each milestone ends with something that works end-to-end, is built on
 branch `m<N>-<slug>`, and merges to `main` via a PR with green CI. Status: ☐ todo · ◐ in progress · ✅ done.
 
 | # | Milestone | Working result at the end | Depends on | Status |
 |---|---|---|---|---|
-| M5 | Live playback UI | **Headline feature works in the browser** | — | ☐ |
 | M6 | Prove performance & harden | Traces in Jaeger, before/after profiles, faster build, production-mode hardened containers | — | ☐ |
 | M7 | History, compare, sweeps | Browse past runs, overlay two, run a parameter sweep | M5 | ☐ |
 | M8 | Scale | Multiple workers benchmarked; kind cluster survives killed pods *(first to cut)* | M6 | ☐ |
@@ -260,33 +265,14 @@ stable interface.
 
 | Pair | Why it's safe | Meeting point | Merge first |
 |---|---|---|---|
-| **M5 ∥ M6** | M5 is `web/**` only. M6 is telemetry, Dockerfiles, compose, and the parser call in `simulator.py` | The API contract (§8), which M4 froze | M5 |
 | **M7 ∥ M8** | M7 is sweeps/stats + new pages. M8 is `infra/**` + benchmark scripts | Sweeps API (M7.2) feeds M8's benchmark, so M8.1 runs last | M7 |
 
-The API contract (§8) is frozen as of M4; M5–M7 build on it.
+The API contract (§8) is frozen as of M4; M6–M7 build on it.
 
 **Cut order if behind:** M8.2 kind → M7.5 sweep UI → M7.4 compare → M7.1 stats.
-**Never cut:** M5, M6.1–M6.2.
+**Never cut:** M6.1–M6.2.
 
 ---
-
-### M5 — Live playback UI (the headline)
-**In plain terms:** the browser side of M4. Pick or build a scenario with any number of bodies, press Run, and land on
-a page where the orbits draw themselves as the data arrives. Controls work like a video player: pause, drag the
-timeline back, play at 0.25×–8×, or "follow live".
-**Before → after:** fixed 2-body form + static plot after completion → N-body builder + live, controllable playback.
-**Files:** `web/src/**` only. New `api/` (client + types), `hooks/`, `pages/`, `components/`. `App.tsx` and
-`SimulateForm.tsx` are replaced.
-
-| ID | What we'll do, concretely | Done when | Status |
-|---|---|---|---|
-| M5.1 | **Typed API client.** `web/src/api/types.ts` mirrors §8 exactly, and `client.ts` wraps every endpoint and turns errors into a typed `Problem`. Components never call `fetch` directly | Types match §8. Client unit-tested against mocked responses | ☐ |
-| M5.2 | **Scenario builder** (`/`). A list of agents you can add, remove and rename (name checked live against the same rule as the server). Position/velocity x-y-z and mass inputs. Iterations and seed. A preset picker that fills the form from `/presets`. Submit → `POST /runs` → navigate to `/runs/<id>`. Server 422 errors appear next to the right field | 1–32 agents. Fully keyboard-usable | ☐ |
-| M5.3 | **`useRunStream(runId)` hook.** Opens an `EventSource`, ignores frames it has already seen (by `seq`), and appends to per-agent buffers held in refs, so thousands of frames don't trigger thousands of React re-renders. It exposes status and a cheap "data version" counter. The browser auto-reconnects with `Last-Event-ID` | Restarting the API mid-run causes no gap or duplicate | ☐ |
-| M5.4 | **`usePlaybackClock` hook.** One shared clock (current sim time, playing, speed, follow-live) advanced by `requestAnimationFrame`. Every chart reads the same cursor. Scrubbing to a time not yet buffered fetches that range from `/frames` | Pausing and scrubbing move all charts together | ☐ |
-| M5.5 | **Playback page** (`/runs/:id`). A 3D trajectory plot (each body's path up to the cursor plus a dot at its current position), small time-series panels (distance, speed), the controls, and a status line announced to screen readers (`aria-live`). Long runs are thinned with `stride` | Stays smooth with 8 bodies × 5000 steps | ☐ |
-
-**You verify:** in the browser pick the figure-8 preset, press Run, watch it draw live, pause, drag back, set 4×.
 
 ### M6 — Prove performance & harden
 **In plain terms:** two things a production team would ask for. First, *evidence*: tracing shows where time goes
@@ -366,7 +352,7 @@ Append rows; never edit old ones. The rows below are the original code's baselin
 
 - **Sequential by default.** One milestone at a time, on branch `m<N>-<slug>` off `main`. Commit per task. At the end:
   push, open a PR on `origin`, wait for CI green (M1+), merge to `main`, then start the next milestone from `main`.
-- **Parallel only for the pairs in §10's parallel table** (M5 ∥ M6, M7 ∥ M8), and only when the developer
+- **Parallel only for the pairs in §10's parallel table** (M7 ∥ M8), and only when the developer
   chooses to. Create a second worktree with `scripts/worktree.sh <slot 1-4> <branch>` (it sets unique ports and a
   compose project name in that worktree's `.env`). Open it in its own VS Code window and run `claude` there. Each side
   edits only the files listed for its milestone. Merge the earlier-numbered one first, then rebase the other.

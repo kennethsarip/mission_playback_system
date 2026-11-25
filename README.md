@@ -21,8 +21,10 @@ containers, and a clustered deployment. ⏳
 cp .env.example .env
 docker compose up --build        # web http://localhost:3030 · api http://localhost:8000
 ```
-This starts Postgres, applies migrations, then the API and one worker. Submit a run with `POST /runs` (or pick one from
-`GET /presets`) and watch it live with `curl -N localhost:8000/runs/<id>/stream`. Add workers with `docker compose up --scale worker=3`.
+This starts Postgres, applies migrations, then the API, one worker and the web app. Open http://localhost:3030, pick
+a preset (or build your own 1–32-body scenario) and press **Run simulation**: the run page draws the orbits as they're
+computed. Pause, drag the timeline, change speed, or tick **Follow live**. The API works on its own too:
+`POST /runs`, then `curl -N localhost:8000/runs/<id>/stream`. Add workers with `docker compose up --scale worker=3`.
 ⏳ Observability (`--profile obs`), scaling workers, and kind/Kustomize instructions.
 
 ## What changed and why
@@ -76,7 +78,14 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
 
 ### Frontend: scenario builder & live playback
 - **Before:** a hardcoded two-body form, with results visible only after the run finished.
-- **After:** ⏳
+- **After:** an N-agent **scenario builder** (presets, 1–32 agents, names checked as you type, server errors shown
+  on the field they name) and a **live playback page**. Orbits draw themselves as frames arrive over SSE, and one
+  playback clock drives the 3D trajectories and the speed and distance panels: play/pause, scrub, 0.25–8×, follow live.
+  Restarting the API mid-run loses nothing (the stream resumes from `Last-Event-ID`). Scrubbing ahead of the data
+  fetches just that window from `/frames`, and long runs load a thinned overview first.
+- **How:** frames go into per-agent typed arrays indexed by step, outside React state. Writes by step can't
+  duplicate, and a burst of batches costs one render per screen refresh. Paths are thinned to ≤ 1,500 points per body.
+  With 8 bodies × 5,000 steps the page holds ~57 fps (headless Chrome, software WebGL).
 - **Why it matters:** this mirrors Sedaro's Dashboards, a shared clock over streaming time-series data.
 
 ## Key design decisions
@@ -96,8 +105,8 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
 | Earth–Moon separation over 17 orbits (a stable ellipse is 61–67) | 0.98 – 142 | **61.07 – 66.59** |
 | Max energy error over 17 orbits | 8.7 % | **0.00087 %** |
 | Time to submit a run (API response) | 0.18–0.28 s for 500 iterations, blocking until done | **0.007–0.018 s** for 5,000 (queued for a worker) |
-| Time until first data reaches a client | after the whole run | **0.44–0.95 s** (streamed; UI in M5) |
-| Automated tests, each proven to fail when its behavior breaks | 4 pytest + 1 cargo (doctests) | **219** (201 pytest, 9 cargo, 9 vitest) |
+| Time until first data reaches a client | after the whole run | **0.44–0.95 s** over SSE; **1.27 s** from pressing Run to frames on screen |
+| Automated tests, each proven to fail when its behavior breaks | 4 pytest + 1 cargo (doctests) | **323** (201 pytest, 9 cargo, 113 vitest) |
 | Known-vulnerable dependencies (`npm audit`, `pip-audit`, `cargo audit`) | 24 npm (2 critical, 14 high) + 3 Python | **0** |
 
 Every number links back to a command in [`BUILT_HISTORY.md`](BUILT_HISTORY.md) (completed milestones) or [`CLAUDE.md`](CLAUDE.md) §11 (original-code baseline).
