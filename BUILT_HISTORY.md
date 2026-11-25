@@ -49,49 +49,31 @@ PR already says.
 # Milestones
 
 ## M6 — Prove performance & harden
-**Merged:** YYYY-MM-DD · **PR:** [#18](https://github.com/kennethsarip/sedaro-nano/pull/18)
+**Merged:** 2026-11-25 · **PR:** [#18](https://github.com/kennethsarip/sedaro-nano/pull/18)
 
-Speed claims had no evidence, a run's path through API → queue → worker → database was invisible, and every container
-ran as root on images of 1.7–2 GB. Now `make profile` records before/after flamegraphs, a run is one trace in
-Jaeger from the POST to its last frame insert, the simulator builds 16–122× faster and steps 17–29% faster with
-bit-identical frames, idle workers start a run in 7 ms, and the stack runs production-mode, non-root and read-only.
+Speed claims had no evidence, a run was invisible between API, queue and worker, and every container ran as root on
+1.7–2 GB images. Now `make profile` records flamegraphs, a run is one Jaeger trace from POST to last frame insert, the
+sim builds 16–122× and steps 17–29% faster (frames bit-identical), idle workers start a run in 7 ms, and the stack
+runs production-mode, non-root and read-only.
 
 ### What changed
-- **M6.3 Batched parsing:** the parser binary gains `--batch`; each build sends its unique queries in one process
-  (was one per query, 10 per body). No cache shared across runs: agent names are user input, so it would only grow.
-- **M6.4 Flamegraphs:** `make profile` runs py-spy in Docker (no sudo on macOS) against any git ref.
-  `scripts/perf_shares.py` turns `.folded` stacks into the per-function shares that gated M6.6–M6.9.
-- **M6.7 Compiled step:** queries become closures and `schedule()` runs the dependency fixpoint once at build (same
-  sweep order, so bit-identical: `tests/test_sim_golden.py`). Config errors are now raised at build.
-- **M6.8 One read per round:** only when every agent shares t. Off lockstep, a lagging agent's commit can span
-  another's t mid-round, so caching by t alone would be stale.
-- **M6.9 dropped (developer's call):** see below.
-- **Lockfiles:** pip-tools layout (`requirements*.in` → `make lock` → pinned `requirements*.txt`), required by §14
-  before adding OpenTelemetry. Dependabot's `pip` ecosystem understands it.
-- **M6.1 Tracing:** per-app TracerProvider and a per-engine `EngineTracer`, not `SQLAlchemyInstrumentor().instrument()`,
-  which patches process-wide and silently works once per process. Off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
-- **M6.2 One trace per run:** the run row carries the POST's W3C `traceparent`. The worker adds `queue.wait` (from the
-  DB's timestamps), `run.execute` → `sim.build`, then `sim.step` + `db.frames.insert` per batch. Health checks, idle
-  polling and heartbeats are untraced, or they'd bury real runs.
-- **M6.6 Wake on queue:** `POST /runs` NOTIFYs `runs_queued` in its insert transaction; idle workers LISTEN. A 5 s poll
-  stays as the fallback, and a broken listen connection degrades to polling instead of failing.
-- **M6.5 Production containers:** multi-stage, `python:3.12-slim`, uid 10001; web is a static build on
-  `nginx-unprivileged` (uid 101). Read-only root FS, `cap_drop: ALL`, `no-new-privileges`, healthcheck ordering.
-  Hot reload moves to `docker-compose.dev.yml` (`make dev`). CI runs `make check-images`.
+- **M6.3–M6.4:** the parser takes `--batch` (one process per build, no cross-run cache: names are user input).
+  `make profile` runs py-spy in Docker on any git ref; `scripts/perf_shares.py` gave the shares that gated M6.6–M6.9.
+- **M6.7–M6.8:** queries compile to closures and the fixpoint runs once at build (same order, golden-tested). One
+  snapshot read per round, only in lockstep: off lockstep a lagging agent's commit can span another's t.
+- **M6.1–M6.2:** per-app TracerProvider + per-engine `EngineTracer` (the global instrumentor works once per process).
+  The run row carries the POST's `traceparent`; health checks, idle polling and heartbeats are untraced.
+- **M6.6:** `POST /runs` NOTIFYs `runs_queued`; idle workers LISTEN, with a 5 s poll and polling on a broken listener.
+- **M6.5:** multi-stage slim images, uid 10001 / nginx-unprivileged 101, read-only FS, `cap_drop: ALL`; `make dev`.
+- **Lockfiles:** pip-tools layout (`requirements*.in` → `make lock`), required before adding OpenTelemetry.
 
 ### Found along the way
-- **The trace moved the bottleneck.** A 5,000-step Earth–Moon run spends 85% of `run.execute` inserting frames and
-  14% simulating. M6.3–M6.8 sped up the 14%. Faster frame writes (COPY, fewer round trips) are the next real win.
-- **M6.7 gained less than the profile promised** (−25% vs ~55% interpretive share): a closure call still costs.
-- **M6.9 (timestep once per round) was dropped.** A lockstep Clock agent can only see the previous round's dt
-  (`agent!` reads steps starting before t), or must live at step midpoints. Either way 2-body runs get ~30–40% slower.
-  Better design, not built: bodies consume absolute `agent!(…)` queries so the engine can compute the timestep once
-  per snapshot, bit-identically. Worth it only if 32-body runs matter (timestep = 63% of one).
-- **gunicorn 27 opens a control socket under `$HOME`**, which fails in a read-only, home-less container. Disabled.
-- `store.py` imports `doctest` at module level: about half of a short process's start-up (once per process).
-- My README total for M6.7+M6.8 at 2 bodies (−33%) mixed two A/B sessions. Re-measured in one session: −26%.
-- One full-suite run hung during M6.2 with an intermediate version (a positional-argument bug). It didn't recur
-  after the fix (5 clean runs); the cause wasn't pinned down.
+- **Frame inserts are 85% of a run**, simulation 14%: M6's sim work sped up the 14%. Now M8.0.
+- **M6.9 dropped** (developer's call): a lockstep Clock sees only the previous dt (`agent!` reads steps before t)
+  and slows 2-body runs ~30–40%. Unbuilt alternative: identical absolute `agent!` inputs, computed once per snapshot.
+- M6.7 gained −25%, not the profile's ~55%: closure calls still cost. gunicorn 27's control socket under `$HOME`
+  fails in a read-only container (disabled). A mixed-session README total (−33%) was re-measured as −26%.
+- One suite hang with an intermediate buggy version never recurred: 0 hangs in 15 later full runs. Root cause unknown.
 
 ### Evidence
 Sim numbers: `cd app && uv run --no-project --python 3.12 python bench.py {build|step} 2 8 32` (best of 3–5; A/B rows

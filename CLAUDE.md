@@ -92,7 +92,7 @@ prototype pollution in lodash; CORS handling flaws in flask-cors.*
 | Live data | **Server-Sent Events** with `Last-Event-ID` resume | Data flows one way, and resume comes free. No WebSockets |
 | Frontend | React 18, Vite 7, TS 5, React Router 7, Radix Themes, react-plotly + plotly.js 4 (titles must be `{ text }` objects); native `EventSource`. Tests: Vitest 4 + Testing Library; lint: ESLint 9 | Keep the existing stack; no state library |
 | Observability | OpenTelemetry → Jaeger (opt-in compose profile); `py-spy` flamegraphs | Evidence for the performance claims |
-| CI | GitHub Actions (checkout/setup-node/setup-uv v7): python, rust, web, docker, audit jobs. Python tools: pytest 9, ruff 0.17, pip-audit 2.10 | Production-MR quality bar |
+| CI | GitHub Actions (checkout/setup-node/setup-uv v7, Node 24 LTS for the web job and image build): python, rust, web, docker, audit jobs. Python tools: pytest 9, ruff 0.17, pip-audit 2.10 | Production-MR quality bar |
 | Security | Non-root slim multi-stage images (since M6.5: read-only root FS, all capabilities dropped, `no-new-privileges`, static web on `nginx-unprivileged`); `pip-audit`/`npm audit`/`cargo audit` + Dependabot | Cheap, visible wins. A full threat model is future work |
 | Clustering | Docker Compose `--scale worker=N`; Kustomize manifests on `kind` | Reviewers can run it locally. kind is first to cut |
 | Local tooling | `uv` for Python (host has 3.14: **always pin 3.12**), cargo, npm, Docker. Python deps: pip-tools layout, `requirements*.in` → `uv pip compile --universal` → pinned `requirements*.txt` (M6) | Reproducible installs, and Dependabot's `pip` ecosystem understands the layout |
@@ -314,10 +314,12 @@ varied (e.g. the Moon's starting speed), with the results compared. This is a sm
 **In plain terms:** shows the worker design really scales and survives failures. First, a benchmark: the same
 20-run sweep with 1 worker vs 4. Second, the whole system on a local Kubernetes cluster (kind), where we kill
 pieces on purpose and show runs still finish.
-**Files:** `infra/k8s/**`, `scripts/kind-up.sh`, `scripts/bench_sweep.sh`.
+**Files:** `infra/k8s/**`, `scripts/kind-up.sh`, `scripts/bench_sweep.sh`, and for M8.0 `app/worker.py` (frame
+writes only) + `files/perf/`.
 
 | ID | What we'll do, concretely | Done when | Status |
 |---|---|---|---|
+| M8.0 | **Faster frame writes.** M6.2's trace: a 5,000-step run spends 85% of `run.execute` in `db.frames.insert` (723 of 851 ms) and 14% simulating. A prototype ruled out commit latency (`synchronous_commit = off`: no gain) and found `COPY` only ~20% faster, so the time is mostly Python-side (building rows, JSON). Profile the insert path with py-spy first, then fix what it shows. Same transaction, ownership check and NOTIFY per batch | Profile before/after in `files/perf/`; `db.frames.insert` share of a 5,000-step run before/after in §11 | ☐ |
 | M8.1 | **Worker scaling benchmark.** `scripts/bench_sweep.sh` submits a 20-run sweep and times it until all finish, with `docker compose up --scale worker=1` vs `=4`. Workers are separate processes, so Python's GIL doesn't limit them | §11 row with both times | ☐ |
 | M8.2 | **Kubernetes on kind.** Kustomize manifests: API ×2 behind a Service (ready only when `/healthz` passes), worker ×N, Postgres as a StatefulSet with a volume, Jaeger, config in ConfigMap/Secret. `scripts/kind-up.sh` creates the cluster, loads the images and applies everything | Deleting an API pod doesn't break the UI. Deleting a worker mid-run → another worker finishes the run | ☐ |
 
@@ -346,6 +348,8 @@ Append rows; never edit old ones. The rows below are the original code's baselin
 | 2026-11-24 | `e221a6f` | npm vulnerabilities | `cd web && npm audit` | 24 (2 critical, 14 high, 6 moderate, 2 low) |
 | 2026-11-24 | `e221a6f` | correction (M2): build re-measured warm, 5 runs | count `parse_query` calls during `Simulator(...)` | 20 parser calls (not 10), 0.08–0.10 s; the 0.195 s above was a cold start |
 | 2026-11-24 | `e221a6f` | Python vulnerabilities | `cd app && uvx --python 3.12 pip-audit -r requirements.txt` | 3 (flask-cors 5.0.1 → 6.0.0) |
+| 2026-11-25 | `780f31a` | M8.0 starting point: 51 batches × 200 frames (one 5,000-step 2-body run), 3 rounds | prototype script in the chore PR description, throwaway DB on the dev Postgres | SQLAlchemy batched `INSERT` 585 / 710 / 800 ms · `COPY` 502 / 538 / 644 ms · `INSERT` + `synchronous_commit = off` 656 / 760 / 910 ms (noisy; no clear commit-latency cost) |
+| 2026-11-25 | `780f31a` | `import store` time, best of 5 (warm) | `python -c "import time;t=time.perf_counter();import store;…"` | 14.0 ms (doctest imported at module level) → **0.6 ms** |
 
 ## 12. Working process
 
