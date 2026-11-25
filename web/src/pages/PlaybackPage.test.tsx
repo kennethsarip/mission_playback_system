@@ -1,5 +1,5 @@
 import { Theme } from '@radix-ui/themes';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { API_URL } from 'config';
@@ -90,7 +90,11 @@ describe('PlaybackPage', () => {
     vi.stubGlobal('cancelAnimationFrame', (id: number) => rafCallbacks.delete(id));
   });
 
-  afterEach(() => vi.unstubAllGlobals());
+  // Unmount first: an effect still pending must not run against the real, missing EventSource.
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
 
   /** Runs pending animation frames at wall-clock `ms` (a few rounds: frames schedule frames). */
   const animate = (ms: number) =>
@@ -112,6 +116,8 @@ describe('PlaybackPage', () => {
       </Theme>,
     );
     await screen.findByRole('heading', { name: 'Run run-1' });
+    // The stream opens in an effect after the run has loaded: wait for it before emitting.
+    await waitFor(() => expect(FakeEventSource.instances.length).toBeGreaterThan(0));
   }
 
   const stream = () => FakeEventSource.latest();
