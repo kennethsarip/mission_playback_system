@@ -155,16 +155,21 @@ runs    id uuid PK · status enum(queued,running,succeeded,failed,cancelled) · 
         · sweep_id uuid NULL FK · error text NULL · stats jsonb NULL · traceparent text NULL · cancel_requested bool
         · attempts int (retries after a worker crash; fail after 3)
         · created_at · started_at NULL · finished_at NULL · worker_id text NULL · heartbeat_at NULL
-frames  run_id FK · agent_id text · seq int · t_start float8 · t_end float8 · state jsonb
-        PK(run_id, agent_id, seq) · INDEX(run_id, t_start)
+frames  run_id FK · seq int · agent_id text · step int · t_start float8 · t_end float8 · state jsonb
+        PK(run_id, seq) · INDEX(run_id, t_end)
 sweeps  id uuid PK · base_scenario jsonb · param_path text · values jsonb · created_at
 ```
 - State machine `queued → running → succeeded | failed | cancelled`. Only the claiming worker transitions a run.
 - A worker whose `heartbeat_at` goes stale has its run reclaimed or failed.
 - `seq` is run-wide (0, 1, 2… across all agents). The initial state is a point frame per agent with
   `t_start = t_end = t0`; every later frame covers the step `[t_start, t_end)` and holds the state at `t_end`.
-- Frames are inserted in batches of `FRAME_BATCH_SIZE` (100), then `NOTIFY run_<id>, '<last seq>'`.
-  `seq` is the SSE event id.
+- `step` is the agent's step number (0 = initial state). Agents advance in lockstep, so `seq` and `t_end` both
+  increase together: `seq` orders a run, `t_end` (the time of the state) is what time filters use.
+- Frames are inserted in batches of `FRAME_BATCH_SIZE` (100) steps, i.e. up to 100 × agents rows, then
+  `NOTIFY run_<id hex>`. Status changes notify the same channel. `seq` is the SSE event id.
+- A run put back in the queue after a worker crash has its frames deleted; the retry recomputes them. The simulator
+  is deterministic, so the recomputed frames are identical and clients that dedupe by `seq` stay correct.
+- A cancelled run keeps the frames written before it stopped.
 
 ## 8. API contract (v1)
 
@@ -179,7 +184,7 @@ type RunSummary = { id: string; status: RunStatus; created_at: string; started_a
   progress: { frames_written: number; t_max: number|null } };
 type Run = RunSummary & { scenario: Scenario; error: string|null;
   stats: { energy_drift_rel: number; closest_approach: { agents: [string, string]; distance: number; t: number } } | null };
-type Frame = { seq: number; agent_id: string; t_start: number; t_end: number; state: AgentInit & { time: number; timeStep: number } };
+type Frame = { seq: number; agent_id: string; step: number; t_start: number; t_end: number; state: AgentInit & { time: number; timeStep: number } };
 type Problem = { error: string; detail?: unknown };                              // body of every 4xx/5xx
 // 422 detail: { path: string; message: string }[], path dotted, e.g. "scenario.agents.Moon.mass" (".[key]" = the ID itself).
 // Malformed JSON → 400 { error } without detail.
@@ -191,20 +196,21 @@ type Problem = { error: string; detail?: unknown };                             
 | `POST /runs` | `{scenario, iterations? 1..20000 = 500, seed?}` | `202 RunSummary` + `Location` · `422 Problem` with field paths |
 | `GET /runs` | `?limit=1..100 (20)&cursor&sweep_id` | `200 {items: RunSummary[], next_cursor}`, newest first |
 | `GET /runs/{id}` | — | `200 Run` · `404` |
-| `GET /runs/{id}/frames` | `?from_t&to_t&agent&stride=1..1000&limit=1..10000 (5000)` | `200 {frames: Frame[], next_from_t}`, ordered by `(t_start, agent_id)` |
+| `GET /runs/{id}/frames` | `?after_seq&from_t&to_t&agent&stride=1..1000&limit=1..10000 (5000)` | `200 {frames: Frame[], next_seq}` ordered by `seq`. Pass `next_seq` back as `after_seq`; `null` = no more. Time filters apply to `t_end`; `stride` keeps steps where `step % stride == 0` · `404` |
 | `GET /runs/{id}/stream` | optional `Last-Event-ID` header | SSE (below) |
-| `POST /runs/{id}/cancel` | — | `202 RunSummary` (no-op if already finished) |
+| `POST /runs/{id}/cancel` | — | `202 RunSummary`. Queued → `cancelled` at once; running → stops within one batch; finished → no-op · `404` |
 | `POST /sweeps` | `{base, param_path e.g. "agents.Body2.velocity.y", values: number[2..20], iterations?, seed?}` | `202 {id, run_ids}` · `422` |
 | `GET /sweeps/{id}` | — | `200 {id, param_path, values, runs: RunSummary[]}` |
 | legacy `GET/POST /simulation` | upstream shape | Kept working until M9.2 |
 
 **SSE events:**
-- `event: status` with `{status}`.
-- `id: <last seq>` + `event: frames` with `{frames: Frame[]}` (≤ 100 steps per event).
-- `event: done`, or `event: error` with `{status, error}`.
+- `event: status` with `{status}`, on connect and on every change.
+- `id: <last seq>` + `event: frames` with `{frames: Frame[]}` (≤ `FRAME_BATCH_SIZE` steps per event).
+- `event: done` with `{status}` (succeeded or cancelled), or `event: error` with `{status, error}` (failed). Then the
+  server closes the stream.
 - `: keepalive` every 15 s.
 
-On connect, the server replays everything with `seq > Last-Event-ID`, then tails live. For a finished run it replays,
+On connect, the server replays everything with `seq > Last-Event-ID` (a non-negative integer, else `400`), then tails live. For a finished run it replays,
 then sends `done`. Clients dedupe by `seq`.
 
 **Env vars:** `WEB_PORT`, `API_PORT`, `VITE_API_URL`, `CORS_ORIGINS`, `DATABASE_URL`, `PG_PORT`, `FRAME_BATCH_SIZE`,
@@ -277,9 +283,9 @@ iterations 1.78 s, slowing quadratically → ≥ 10× faster, growing linearly �
 | M4.1 | **A hook for each step.** `Simulator.simulate(iterations, on_frame=callback)` calls `callback(t_start, t_end, state)` once per committed step, in order. Nothing else changes for existing callers | Test checks call order and count | ☐ |
 | M4.2 | **Fix the slow store.** `QRangeStore` keeps records sorted by start time. A lookup binary-searches to the last record starting ≤ t and scans back only as far as a record could still cover t, instead of scanning everything. This applies to both `store[t]` and `store.before(t)`, which the simulator calls every step. Same interface, same doctests. The "before" timing is recorded first | 5000 iterations ≥ 10× faster, and 2000 → 5000 iterations takes ≤ 3× longer (linear, not quadratic) | ☐ |
 | M4.3 | **Any number of bodies.** Generalise M2's `body_state_managers(other)` to `body_state_managers(others)`, generating each body's queries for every other body X (`agent!(X).position`, `.velocity`, `.mass`), and build `sim_graph` from the scenario's agents instead of the fixed `agents` dict. `propagate_velocity` sums gravity from all of them at the half-step positions. The timestep becomes the minimum free-fall time over **all** pairs, so every body still computes the same dt and stays in lockstep | A 3-body figure-8 runs and keeps its shape. Energy test passes for 3 and 8 bodies | ☐ |
-| M4.4 | **Save steps as they happen.** The worker's `on_frame` buffers steps and every 100 does one `INSERT` of the batch plus `NOTIFY run_<id>` in the same transaction. Each frame gets a run-wide sequence number `seq`. `GET /runs/{id}/frames?from_t&to_t&agent&stride` returns a time range, thinned by `stride` for long runs, paginated | A 5000-step run never sits fully in worker memory. EXPLAIN shows the `(run_id, t_start)` index used | ☐ |
-| M4.5 | **Stream to listeners (SSE).** `GET /runs/{id}/stream` first replays stored frames after the client's `Last-Event-ID`, then `LISTEN`s for new-frame notifications and pushes each batch as an SSE event (`id: <seq>`). It sends `: keepalive` every 15 s and a final `done`/`error`. A disconnected client reconnects and resumes exactly where it left off. The API moves to gunicorn with threaded workers, since each open stream holds a thread | A test disconnects mid-run, reconnects with `Last-Event-ID`, and sees no gaps or duplicates | ☐ |
-| M4.6 | **Presets + cancel.** `GET /presets` serves ready-made scenarios: Earth–Moon (`DEFAULT_SCENARIO`), the 3-body figure-8 (published initial conditions), and a small inner solar system. `POST /runs/{id}/cancel` sets a flag the worker checks between batches | Presets match §8. A cancelled run stops within one batch with status `cancelled` | ☐ |
+| M4.4 | **Save steps as they happen.** The worker's `on_frame` buffers steps and every 100 does one `INSERT` of the batch plus `NOTIFY run_<id>` in the same transaction. Each frame gets a run-wide sequence number `seq`. `GET /runs/{id}/frames?from_t&to_t&agent&stride` returns a time range, thinned by `stride` for long runs, paginated | A 5000-step run never sits fully in worker memory. EXPLAIN shows an index used. A requeued run's partial frames are deleted | ☐ |
+| M4.5 | **Stream to listeners (SSE).** `GET /runs/{id}/stream` first replays stored frames after the client's `Last-Event-ID`, then `LISTEN`s for new-frame notifications and pushes each batch as an SSE event (`id: <seq>`). It sends `: keepalive` every 15 s and a final `done`/`error`. A disconnected client reconnects and resumes exactly where it left off. The API moves to gunicorn with threaded workers, since each open stream holds a thread (hardening stays in M6.5) | A test disconnects mid-run, reconnects with `Last-Event-ID`, and sees no gaps or duplicates | ☐ |
+| M4.6 | **Presets + cancel.** `GET /presets` serves ready-made scenarios: Earth–Moon (`DEFAULT_SCENARIO`), the 3-body figure-8 (published initial conditions), and a small inner solar system. `POST /runs/{id}/cancel` sets a flag the worker checks between batches; partial frames are kept | Presets match §8. A cancelled run stops within one batch with status `cancelled` | ☐ |
 
 **You verify:** start a long run, then `curl -N localhost:8000/runs/<id>/stream` and watch frames scroll by live.
 Ctrl-C and re-run with `-H 'Last-Event-ID: <n>'`: it continues from frame n.
