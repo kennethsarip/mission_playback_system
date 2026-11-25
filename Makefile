@@ -9,7 +9,7 @@ POSTGRES_PASSWORD ?= sedaro
 
 PY := uv run --quiet --no-project --python 3.12 --with-requirements requirements.txt --with-requirements requirements-dev.txt
 
-.PHONY: check lint test audit build up down fmt lint-py lint-rust lint-web test-py test-rust test-web parser db
+.PHONY: check lint test audit build up down fmt profile lint-py lint-rust lint-web test-py test-rust test-web parser db
 
 check: lint test audit
 
@@ -65,3 +65,12 @@ up:
 
 down:
 	docker compose down
+
+# py-spy flamegraphs (+ collapsed stacks) in files/perf/, recorded in Docker: the original code
+# (e221a6f) and today's on the same 2-body workload, a long 2-body run for per-function shares,
+# and 32 bodies. Shares: python3 scripts/perf_shares.py files/perf/<name>.folded --within …
+profile:
+	scripts/profile.sh e221a6f before-e221a6f-2-bodies-5000 5000
+	scripts/profile.sh current after-2-bodies-5000 5000
+	scripts/profile.sh current after-2-bodies-50000 50000
+	scripts/profile.sh current after-32-bodies-500 500 32

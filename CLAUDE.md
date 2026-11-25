@@ -129,10 +129,13 @@ web/src/                React app. config.ts holds API_URL from VITE_API_URL · 
   test/                 FakeEventSource for hook/page tests
 scripts/worktree.sh     Creates a worktree for a parallel step (§12)
 scripts/mutate.py       Mutation check: proves a test fails when its behavior breaks (§13)
+scripts/profile.sh      `make profile`: py-spy flamegraph of a sim workload in Docker (any git ref) → files/perf/
+scripts/perf_shares.py  Per-function sample shares from a profile's `.folded` stacks
 Makefile                lint / test / audit / check / fmt / up (§6)
 .github/                ci.yml (Rust, Python, web, audit, Docker jobs) · dependabot.yml
 BUILT_HISTORY.md        Merged milestones + dependency updates: decisions, findings, evidence (template inside)
-(planned) infra/k8s/  files/perf/
+files/perf/             Flamegraphs (.svg) + collapsed stacks (.folded) from `make profile`
+(planned) infra/k8s/
 ```
 
 ## 6. Commands
@@ -290,7 +293,7 @@ flamegraphs · debug server as root in ~1 GB images → gunicorn as a non-root u
 | M6.1 | **Tracing setup.** `app/telemetry.py` configures OpenTelemetry: automatic spans for every Flask request and SQL query, exported to Jaeger. Jaeger runs only when asked (`docker compose --profile obs up`), so the default stack stays light | Jaeger shows a request with its SQL spans | ☐ |
 | M6.2 | **One trace per run, end to end.** The API saves the trace id on the run row (`traceparent`). The worker continues that trace and adds spans `sim.build`, `sim.step` (per batch) and `db.frames.insert` | A single trace shows POST → queue wait → simulation → inserts | ☐ |
 | M6.3 | **Faster simulator start-up.** Today every query spawns the Rust binary separately (20 spawns for 2 bodies, growing with every body added). The binary gains a batch mode (JSON array of queries in → JSON array of results out), and Python sends all unique queries in one call and caches them. Binary path via `QUERY_PARSER_BIN` | Build time stays flat as the body count grows (§11) | ✅ |
-| M6.4 | **Flamegraphs, before and after.** `make profile` runs a fixed scenario under `py-spy` and saves an SVG flamegraph to `files/perf/`. It's run on the original code (commit `e221a6f`, in a temporary worktree) and on the current code | §11 rows + images ready for the README | ☐ |
+| M6.4 | **Flamegraphs, before and after.** `make profile` runs a fixed scenario under `py-spy` and saves an SVG flamegraph to `files/perf/`. It's run on the original code (commit `e221a6f`, in a temporary worktree) and on the current code | §11 rows + images ready for the README | ✅ |
 | M6.5 | **Production containers.** API already on gunicorn since M4.5 (no `--debug`); worker separate, healthchecks with `depends_on: service_healthy`. Images are multi-stage: Rust compiled in a builder, shipped on `python:3.12-slim` without compilers. A non-root `USER`. The web image serves a static build via unprivileged nginx. Hot-reload dev mode moves to a compose override (`make dev`) | `id -u` ≠ 0 in every container. Image sizes before/after in §11 | ☐ |
 | M6.6 | **Worker wakes on new runs.** `POST /runs` sends `NOTIFY runs_queued` in its insert transaction. The worker `LISTEN`s and claims at once instead of polling every 1 s, which is most of today's first-frame latency. The poll stays as a slow fallback for reclaimed runs and missed notifications | Queue wait (`created_at` → `started_at`) before/after in §11 | ☐ |
 | M6.7 | **Compile each agent's step at build time.** Today `step()` re-runs the dependency fixpoint every step and `find()` walks the query AST on every call. `Simulator.__init__` runs the fixpoint once to fix each agent's state-manager order (same deadlock error, now raised at build) and turns each query AST into a closure. Same scheduler semantics and query language | Frames bit-identical to before for every preset. Step cost before/after in §11 | ☐ |
@@ -299,6 +302,12 @@ flamegraphs · debug server as root in ~1 GB images → gunicorn as a non-root u
 
 M6.6–M6.9 follow the rule "measure before optimising": each starts from an M6.4 profile. Any whose target is under 10% of
 the profiled time is dropped, with the reason noted here.
+
+**M6.4 gate (share of `simulate()`, `files/perf/after-2-bodies-50000` / `after-32-bodies-500`):** all four kept.
+M6.7's interpretive overhead (`find` + `run_sm` + `step` + `put`) is ~55% / ~15%. M6.8's `read` is 14.7% / 10.2%.
+M6.9's `timestep_manager` is 6.9% / 62.6%; a Clock adds one agent step per round, so 2-body runs must not regress.
+M6.6 targets queue wait, not CPU. Also seen: `store.py` imports `doctest` at module level, about half of a short
+process's start-up (once per process, not per run).
 
 **You verify:** `docker compose --profile obs up`, run something, open Jaeger at `localhost:16686`, and click
 through one run's trace. Open the two flamegraphs side by side.
@@ -359,6 +368,8 @@ Append rows; never edit old ones. The rows below are the original code's baselin
 | 2026-11-24 | `7aa5a75` | M6.3 before: simulator build, 2 / 8 / 32 bodies (ring scenario), best of 5 | `cd app && uv run --no-project --python 3.12 python bench.py build 2 8 32 --repeat 5` | 61.1 / 257.4 / 1074.4 ms (10 spawns per body) |
 | 2026-11-24 | M6.3 | M6.3 after: same | same | **3.7 / 4.3 / 8.8 ms** (1 spawn per build; 16× / 60× / 122×) |
 | 2026-11-24 | `7aa5a75` | step cost baseline for M6.7–M6.9: 2 / 8 / 32 bodies × 500 iterations, best of 3 | `cd app && uv run --no-project --python 3.12 python bench.py step 2 8 32` | 8.1 / 16.3 / 165.5 µs per body-step (0.008 / 0.065 / 2.649 s) |
+| 2026-11-24 | M6.4 | where `simulate()` spends its time, original vs now (2 bodies × 5000) | `make profile`, then `python3 scripts/perf_shares.py files/perf/<name>.folded --within simulator.py:Simulator.simulate` | before (`e221a6f`): `QRangeStore.__getitem__` (the linear scan) 86% self · after (`after-2-bodies-50000`): no store function above 8.1% self |
+| 2026-11-24 | M6.4 | M6.6–M6.9 gate: shares of `simulate()`, 2 bodies × 50000 / 32 bodies × 500 | same, on `after-2-bodies-50000` / `after-32-bodies-500` | `find` 30.6 / 6.6% self · `run_sm` 14.1 / 6.9% · `read` 14.7 / 10.2% incl · `timestep_manager` 6.9 / 62.6% |
 
 ## 12. Working process
 
