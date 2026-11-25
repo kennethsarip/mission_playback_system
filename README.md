@@ -77,6 +77,8 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
   - Each finished run carries **quality stats**: its energy drift (how far total energy wandered, i.e. how
     accurate the integration was) and its closest approach between any two bodies. The worker accumulates them
     as it streams, so the run is never read back to compute them.
+  - **Sweeps** (`POST /sweeps`): one scenario run 2–20 times with one parameter varied (e.g. the Moon's starting
+    speed). Every derived scenario is validated first, and all its runs are queued in one transaction, or none.
 - **Why it matters:** runs survive restarts, scale across workers, and can be queried by time range.
 
 ### Platform: CI, observability, security, deployment

@@ -102,7 +102,7 @@ prototype pollution in lodash; CORS handling flaws in flask-cors.*
 ```
 app/                    Python backend
   app.py                create_app(): Flask factory, CORS, error handlers, blueprints
-  api/                  health.py · runs.py · legacy.py (/simulation until M9.2) · schemas.py (Pydantic) · errors.py (Problem)
+  api/                  health.py · runs.py · sweeps.py · legacy.py (/simulation until M9.2) · schemas.py (Pydantic) · errors.py (Problem)
   db/                   engine/session factory · models.py (runs, frames, sweeps, legacy_simulations)
   migrations/           Alembic (alembic.ini in app/); DATABASE_URL from env
   worker.py             `python -m worker`: claims queued runs (SKIP LOCKED), heartbeat, reclaim, runs the sim
@@ -226,8 +226,8 @@ type Problem = { error: string; detail?: unknown };                             
 | `GET /runs/{id}/frames` | `?after_seq&from_t&to_t&agent&stride=1..1000&limit=1..10000 (5000)` | `200 {frames: Frame[], next_seq}` ordered by `seq`. Pass `next_seq` back as `after_seq`; `null` = no more. Time filters apply to `t_end`; `stride` keeps steps where `step % stride == 0` · `404` |
 | `GET /runs/{id}/stream` | optional `Last-Event-ID` header | SSE (below) |
 | `POST /runs/{id}/cancel` | — | `202 RunSummary`. Queued → `cancelled` at once; running → stops within one batch; finished → no-op · `404` |
-| `POST /sweeps` | `{base, param_path e.g. "agents.Body2.velocity.y", values: number[2..20], iterations?, seed?}` | `202 {id, run_ids}` · `422` |
-| `GET /sweeps/{id}` | — | `200 {id, param_path, values, runs: RunSummary[]}` |
+| `POST /sweeps` | `{base, param_path e.g. "agents.Body2.velocity.y", values: number[2..20], iterations?, seed?}` | `202 {id, run_ids}` (in `values` order) + `Location` · `422`: `param_path` must be `agents.<id>.mass` or `agents.<id>.position\|velocity.x\|y\|z` of an agent in `base`; `values` distinct; a value giving an invalid scenario → path `values.<i>`. All runs or none are created |
+| `GET /sweeps/{id}` | — | `200 {id, param_path, values, runs: RunSummary[]}`, `runs[i]` used `values[i]` · `404` |
 | legacy `GET/POST /simulation` | upstream shape | Kept working until M9.2 |
 
 **SSE events:**
@@ -305,7 +305,7 @@ varied (e.g. the Moon's starting speed), with the results compared. This is a sm
 | ID | What we'll do, concretely | Done when | Status |
 |---|---|---|---|
 | M7.1 | **Run quality stats.** A pure function computes energy drift (total energy at start vs end, a numerical-accuracy score) and the closest approach between any two bodies. The worker accumulates it while streaming, so it never reloads the run, and stores it on the run | Tested against a 2-body case with a known answer | ✅ |
-| M7.2 | **Sweeps API.** `POST /sweeps` takes a base scenario, a parameter path such as `agents.Moon.velocity.y`, and 2–20 values, and creates one run per value in a single transaction (all or nothing). `GET /sweeps/{id}` returns them | An unknown parameter path → 422, and no runs are created | ☐ |
+| M7.2 | **Sweeps API.** `POST /sweeps` takes a base scenario, a parameter path such as `agents.Moon.velocity.y`, and 2–20 values, and creates one run per value in a single transaction (all or nothing). `GET /sweeps/{id}` returns them | An unknown parameter path → 422, and no runs are created | ✅ |
 | M7.3 | **History page** (`/runs`). A paginated table: status, bodies, created, iterations, energy drift, link to playback | Empty, loading and error states all handled | ☐ |
 | M7.4 | **Compare** (`/compare?a=…&b=…`). Two streams driven by one playback clock, trajectories overlaid in different styles | The two runs stay in sync while scrubbing | ☐ |
 | M7.5 | **Sweep UI.** Pick a parameter from the scenario's fields, enter values (or a start/stop/count helper), launch, then see small trajectory thumbnails per value plus a chart of a stat vs the parameter | Works on a 5-value sweep | ☐ |

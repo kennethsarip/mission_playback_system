@@ -4,11 +4,19 @@ these; the simulator and worker work on the plain dicts they produce."""
 import uuid
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 MAX_AGENTS = 32
 MAX_ITERATIONS = 20_000
 MAX_SEED = 2**31 - 1  # runs.seed is a Postgres int
+MIN_SWEEP_VALUES, MAX_SWEEP_VALUES = 2, 20
 
 # Same rule as the identifier token in queries/src/grammar.lalrpop: an agent ID is spliced into
 # `agent!(<id>)` queries, so anything the grammar can't parse must be rejected here.
@@ -37,10 +45,39 @@ class Scenario(Body):
     agents: Annotated[dict[AgentId, AgentInit], Field(min_length=1, max_length=MAX_AGENTS)]
 
 
-class RunCreate(Body):
-    scenario: Scenario
+def numeric_fields(model: type[BaseModel] = AgentInit) -> tuple[str, ...]:
+    """Dotted paths of every number in `model` ("mass", "position.x", …): what a sweep can vary."""
+    paths: list[str] = []
+    for name, field in model.model_fields.items():
+        if isinstance(field.annotation, type) and issubclass(field.annotation, BaseModel):
+            paths += [f"{name}.{sub}" for sub in numeric_fields(field.annotation)]
+        else:
+            paths.append(name)
+    return tuple(paths)
+
+
+class RunOptions(Body):
     iterations: Annotated[int, Field(ge=1, le=MAX_ITERATIONS)] = 500
     seed: Annotated[int, Field(ge=0, le=MAX_SEED)] = 0
+
+
+class RunCreate(RunOptions):
+    scenario: Scenario
+
+
+class SweepCreate(RunOptions):
+    """One run per value; `param_path` is checked against `base` by api/sweeps.py."""
+
+    base: Scenario
+    param_path: str
+    values: Annotated[list[float], Field(min_length=MIN_SWEEP_VALUES, max_length=MAX_SWEEP_VALUES)]
+
+    @field_validator("values")
+    @classmethod
+    def _distinct(cls, values: list[float]) -> list[float]:
+        if len(set(values)) != len(values):
+            raise ValueError("values must be distinct")
+        return values
 
 
 class ListRunsQuery(BaseModel):
