@@ -9,3 +9,8 @@
 **/.git
 **/.dockerignore
 **/Dockerfile
+# Not needed at runtime: tests and the benchmark (scripts/profile.sh mounts app/ from the host).
+**/tests
+**/bench.py
+# Host build output (macOS binaries); the image compiles its own.
+**/target

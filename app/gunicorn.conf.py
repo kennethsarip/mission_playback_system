@@ -17,3 +17,6 @@ threads = int(os.environ.get("GUNICORN_THREADS", "16"))
 timeout = 60
 graceful_timeout = 20
 accesslog = "-"
+# No runtime control socket (`gunicornc`): nothing uses it, it's one less management interface,
+# and its default path under $HOME doesn't exist in the read-only, home-less container.
+control_socket_disable = True

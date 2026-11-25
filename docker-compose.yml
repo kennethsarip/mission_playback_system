@@ -1,18 +1,41 @@
+# Production-mode stack: images run as non-root users with read-only root filesystems, no source
+# mounts and no dev servers. `make dev` layers docker-compose.dev.yml on top for hot reload.
 # Ports and URLs come from .env (see .env.example) so several worktrees can run stacks side by side.
 # Do not add `container_name`: it forces global names and breaks parallel stacks.
 x-db-env: &db-env
   DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-sedaro}:${POSTGRES_PASSWORD:-sedaro}@db:5432/${POSTGRES_DB:-sedaro}
+# Tracing is off unless this is set; `make obs` sets it to the jaeger service below.
+x-otel-env: &otel-env
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+# The image's processes need no Linux capabilities, never gain privileges (setuid), and write only
+# to /tmp, so everything else can be read-only.
+x-hardened: &hardened
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ['no-new-privileges:true']
+x-app-image: &app-image
+  build:
+    context: .
+    dockerfile: app/Dockerfile
 
 services:
   web:
-    build: web
+    <<: *hardened
+    build:
+      context: web
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
     ports:
-      - '${WEB_PORT:-3030}:3030'
-    environment:
-      VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
-    volumes:
-      - ./web/:/web/
-      - /web/node_modules/
+      - '${WEB_PORT:-3030}:8080'
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:8080/']
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    depends_on:
+      app:
+        condition: service_healthy
 
   db:
     image: postgres:16-alpine
@@ -32,9 +55,7 @@ services:
 
   # One-shot: brings the schema to the latest migration, then exits. app and worker wait for it.
   migrate:
-    build:
-      context: .
-      dockerfile: app/Dockerfile
+    <<: [*hardened, *app-image]
     command: ['alembic', 'upgrade', 'head']
     environment:
       <<: *db-env
@@ -43,36 +64,47 @@ services:
         condition: service_healthy
 
   app:
-    build:
-      context: .
-      dockerfile: app/Dockerfile
+    <<: [*hardened, *app-image]
     ports:
       - '${API_PORT:-8000}:8000'
     environment:
-      <<: *db-env
+      <<: [*db-env, *otel-env]
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3030}
-    volumes:
-      - ./app/:/app/
+    # Ready once it answers /healthz, which also checks the database (api/health.py).
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
     depends_on:
       migrate:
         condition: service_completed_successfully
 
   # Runs queued simulations. Scale out with `docker compose up --scale worker=N`.
   worker:
-    build:
-      context: .
-      dockerfile: app/Dockerfile
+    <<: [*hardened, *app-image]
     command: ['python3', '-m', 'worker']
     environment:
-      <<: *db-env
+      <<: [*db-env, *otel-env]
       FRAME_BATCH_SIZE: ${FRAME_BATCH_SIZE:-100}
-    volumes:
-      - ./app/:/app/
     depends_on:
       migrate:
         condition: service_completed_successfully
     # SIGTERM lets the worker finish its current run; give it time before SIGKILL.
     stop_grace_period: 60s
+
+  # Trace viewer, only with `--profile obs` (`make obs`). Receives OTLP/HTTP on 4318 from the other
+  # services on the compose network; keeps traces in memory, so they're gone on restart.
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    profiles: [obs]
+    ports:
+      - '${JAEGER_UI_PORT:-16686}:16686'
 
 volumes:
   pgdata:

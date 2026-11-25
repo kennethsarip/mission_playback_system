@@ -19,7 +19,7 @@ from api import db_session
 from api.errors import Problem
 from api.frames import frame_json
 from db.models import Frame, Run, RunStatus
-from db.notify import run_channel
+from db.notify import listen_url, run_channel
 
 bp = Blueprint("stream", __name__)
 
@@ -97,10 +97,9 @@ def stream(run_id: uuid.UUID):
     if run is None:
         abort(404)
     engine: Engine = current_app.extensions["db_engine"]
-    listen_url = engine.url.set(drivername="postgresql").render_as_string(hide_password=False)
     body = events(
         engine,
-        listen_url,
+        listen_url(engine),
         run_id,
         last_seq,
         event_frames=current_app.config["FRAME_BATCH_SIZE"] * len(run.scenario["agents"]),

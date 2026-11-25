@@ -1,0 +1,6 @@
+# Dev/CI-only tools (runtime deps are in requirements.in). `make lock` pins them into requirements-dev.txt,
+# constrained to the runtime lock so both resolve to the same versions.
+pip-audit~=2.10
+pytest~=9.2
+ruff~=0.17
+numpy~=2.5.5  # physics tests only; the simulator uses plain floats since M4.3

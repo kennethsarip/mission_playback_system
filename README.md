@@ -21,11 +21,15 @@ containers, and a clustered deployment. ⏳
 cp .env.example .env
 docker compose up --build        # web http://localhost:3030 · api http://localhost:8000
 ```
-This starts Postgres, applies migrations, then the API, one worker and the web app. Open http://localhost:3030, pick
+This starts Postgres, applies migrations, then the API, one worker and the web app, in production mode: the web
+app is a static build served by nginx, and every container runs as a non-root user on a read-only filesystem.
+`make dev` runs the same stack with hot reload instead. Open http://localhost:3030, pick
 a preset (or build your own 1–32-body scenario) and press **Run simulation**: the run page draws the orbits as they're
 computed. Pause, drag the timeline, change speed, or tick **Follow live**. The API works on its own too:
 `POST /runs`, then `curl -N localhost:8000/runs/<id>/stream`. Add workers with `docker compose up --scale worker=3`.
-⏳ Observability (`--profile obs`), scaling workers, and kind/Kustomize instructions.
+**Tracing:** `make obs` runs the same stack plus Jaeger, with tracing on. Open http://localhost:16686 and pick
+`sedaro-nano-worker`: each run is one trace, from the `POST` through the queue and every frame batch.
+⏳ Scaling workers, and kind/Kustomize instructions.
 
 ## What changed and why
 Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HISTORY.md) has the detail of every completed milestone, and [`CLAUDE.md`](CLAUDE.md) §10 has the remaining plan.
@@ -44,7 +48,13 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
   starting shape after one period. Presets: Earth–Moon, the figure-8, and the inner solar system.
 - **After (performance):** 5,000 iterations take **0.155 s instead of 3.5 s** (22.8×), growing linearly instead of
   quadratically. The store now binary-searches instead of scanning every record, and the physics uses plain floats
-  (numpy's per-call overhead dominated with 3-vectors). ⏳ Query-parse caching (M6).
+  (numpy's per-call overhead dominated with 3-vectors).
+- **After (M6, measured with flamegraphs):** a simulation builds in **3.7–8.8 ms instead of 61–1,074 ms** (2–32
+  bodies), because all its queries are parsed in one Rust process instead of one process per query. Each agent's
+  step is compiled once (query closures and a fixed state-manager order) instead of re-interpreted every step, and
+  bodies in lockstep share one snapshot read per round. Together that's **−26% / −29% / −17% per body-step at 2 / 8 / 32
+  bodies**, with frames bit-identical (a golden test hashes every frame). `make profile` records the before/after flamegraphs
+  in `files/perf/`.
 - **Why it matters:** a live playback of wrong physics is worse than no playback.
 
 ### Data & background jobs
@@ -73,7 +83,21 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
   - Dependencies are at **0 known vulnerabilities**. That took major upgrades (Vite 7, React Router 7, Plotly 4), plus a fix for chart titles that Plotly 3+ would otherwise have silently dropped.
   - Dependabot keeps all five ecosystems current.
   - Every test is proven to catch what it claims: written to fail first, or checked by deliberately breaking the code it guards (`scripts/mutate.py`).
-  - ⏳ Tracing, hardened containers, clustering.
+  - Python dependencies are pinned in lockfiles (`requirements*.in` → `make lock` → `requirements*.txt`).
+  - **OpenTelemetry tracing**, exported to Jaeger (`make obs`). A run is **one trace from the click to the last
+    frame**: `POST /runs` → `queue.wait` → `run.execute` → `sim.build`, then a `sim.step` and a `db.frames.insert`
+    (with its SQL) per batch, across the API and the worker. The run row carries the W3C `traceparent` between
+    them. Tracing is off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Health checks, idle queue polling and
+    heartbeats are never traced, so they don't bury real runs.
+  - The trace showed where production time goes: a 5,000-step Earth–Moon run spends **85% writing frames** and 14%
+    simulating, and waited up to a second in the queue first. Idle workers now `LISTEN` for new runs instead of
+    polling every second: queue wait **657 → 7 ms** (median of 10).
+  - **Production containers:** no debug or dev servers, and nothing runs as root. Images are multi-stage (Rust
+    compiled in a builder, shipped on `python:3.12-slim` without compilers; the web app built once and served by
+    unprivileged nginx). That cut them from **1.74 GB to 315 MB** (API/worker) and **2 GB to 98 MB** (web).
+    Containers run with a read-only root filesystem, every Linux capability dropped and `no-new-privileges`, and
+    start in order on healthchecks. CI fails if an image doesn't declare a non-root user.
+  - ⏳ Clustering.
 - **Why it matters:** this is the production-MR quality bar, and performance claims are backed by traces and profiles.
 
 ### Frontend: scenario builder & live playback
@@ -93,7 +117,7 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
 - **Kept Flask, added Pydantic.** Respects the existing code. FastAPI would be a large rewrite with little product gain.
 - **Server-Sent Events, not WebSockets.** Data flows one way. SSE gives resume-after-reconnect (`Last-Event-ID`) for free.
 - **Postgres as both store and job queue** (`SKIP LOCKED`, `LISTEN/NOTIFY`). One dependency, and queue state is transactional with run state. A dedicated broker would only pay off at much higher throughput.
-- **Cached, batched query parsing instead of a native extension.** Most of the win without changing the build system.
+- **Batched query parsing instead of a native extension.** One parser process per simulation build (was one per query) gives a 16–122× faster build without changing the build system (no PyO3).
 - **Kustomize on kind for clustering.** Reviewers can run it locally for free, unlike cloud Terraform.
 - **Basic security in scope:** non-root, minimal containers and dependency audits in CI. A full threat model is future work.
 
@@ -101,12 +125,15 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
 | Metric | Before (upstream) | After |
 |---|---|---|
 | Simulate 500 / 2000 / 5000 iterations | 0.03 / 0.31 / 1.78 s (quadratic; 3.53 s at 5000 with M2's correct physics) | **0.016 / 0.063 / 0.155 s** (linear) |
-| Simulation build (query parsing) | ~0.09 s warm, 20 subprocess spawns for 2 bodies (one per query) | ⏳ |
+| Simulator step cost, 2 / 8 / 32 bodies (M6) | 8.4–8.7 / 20.9–21.7 / 128–130 µs per body-step | **6.2–6.4 / 15.0–15.1 / 107–108 µs** (bit-identical frames) |
+| Simulation build (query parsing), 2 / 8 / 32 bodies | ~0.09 s warm for 2 bodies: one parser process per query, 10 per body (61 / 257 / 1,074 ms) | **3.7 / 4.3 / 8.8 ms**: one process per build |
 | Earth–Moon separation over 17 orbits (a stable ellipse is 61–67) | 0.98 – 142 | **61.07 – 66.59** |
 | Max energy error over 17 orbits | 8.7 % | **0.00087 %** |
 | Time to submit a run (API response) | 0.18–0.28 s for 500 iterations, blocking until done | **0.007–0.018 s** for 5,000 (queued for a worker) |
 | Time until first data reaches a client | after the whole run | **0.44–0.95 s** over SSE; **1.27 s** from pressing Run to frames on screen |
-| Automated tests, each proven to fail when its behavior breaks | 4 pytest + 1 cargo (doctests) | **323** (201 pytest, 9 cargo, 113 vitest) |
+| Wait before a worker starts a queued run | up to 1 s (median 657 ms, polling) | **7 ms** median (`LISTEN`/`NOTIFY`) |
+| Container images: API/worker · web | 1.74 GB · 2 GB, all running as root | **315 MB · 98 MB**, non-root, read-only filesystem |
+| Automated tests, each proven to fail when its behavior breaks | 4 pytest + 1 cargo (doctests) | **377** (250 pytest, 14 cargo, 113 vitest) |
 | Known-vulnerable dependencies (`npm audit`, `pip-audit`, `cargo audit`) | 24 npm (2 critical, 14 high) + 3 Python | **0** |
 
 Every number links back to a command in [`BUILT_HISTORY.md`](BUILT_HISTORY.md) (completed milestones) or [`CLAUDE.md`](CLAUDE.md) §11 (original-code baseline).

@@ -48,6 +48,72 @@ PR already says.
 
 # Milestones
 
+## M6 — Prove performance & harden
+**Merged:** YYYY-MM-DD · **PR:** [#18](https://github.com/kennethsarip/sedaro-nano/pull/18)
+
+Speed claims had no evidence, a run's path through API → queue → worker → database was invisible, and every container
+ran as root on images of 1.7–2 GB. Now `make profile` records before/after flamegraphs, a run is one trace in
+Jaeger from the POST to its last frame insert, the simulator builds 16–122× faster and steps 17–29% faster with
+bit-identical frames, idle workers start a run in 7 ms, and the stack runs production-mode, non-root and read-only.
+
+### What changed
+- **M6.3 Batched parsing:** the parser binary gains `--batch`; each build sends its unique queries in one process
+  (was one per query, 10 per body). No cache shared across runs: agent names are user input, so it would only grow.
+- **M6.4 Flamegraphs:** `make profile` runs py-spy in Docker (no sudo on macOS) against any git ref.
+  `scripts/perf_shares.py` turns `.folded` stacks into the per-function shares that gated M6.6–M6.9.
+- **M6.7 Compiled step:** queries become closures and `schedule()` runs the dependency fixpoint once at build (same
+  sweep order, so bit-identical: `tests/test_sim_golden.py`). Config errors are now raised at build.
+- **M6.8 One read per round:** only when every agent shares t. Off lockstep, a lagging agent's commit can span
+  another's t mid-round, so caching by t alone would be stale.
+- **M6.9 dropped (developer's call):** see below.
+- **Lockfiles:** pip-tools layout (`requirements*.in` → `make lock` → pinned `requirements*.txt`), required by §14
+  before adding OpenTelemetry. Dependabot's `pip` ecosystem understands it.
+- **M6.1 Tracing:** per-app TracerProvider and a per-engine `EngineTracer`, not `SQLAlchemyInstrumentor().instrument()`,
+  which patches process-wide and silently works once per process. Off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
+- **M6.2 One trace per run:** the run row carries the POST's W3C `traceparent`. The worker adds `queue.wait` (from the
+  DB's timestamps), `run.execute` → `sim.build`, then `sim.step` + `db.frames.insert` per batch. Health checks, idle
+  polling and heartbeats are untraced, or they'd bury real runs.
+- **M6.6 Wake on queue:** `POST /runs` NOTIFYs `runs_queued` in its insert transaction; idle workers LISTEN. A 5 s poll
+  stays as the fallback, and a broken listen connection degrades to polling instead of failing.
+- **M6.5 Production containers:** multi-stage, `python:3.12-slim`, uid 10001; web is a static build on
+  `nginx-unprivileged` (uid 101). Read-only root FS, `cap_drop: ALL`, `no-new-privileges`, healthcheck ordering.
+  Hot reload moves to `docker-compose.dev.yml` (`make dev`). CI runs `make check-images`.
+
+### Found along the way
+- **The trace moved the bottleneck.** A 5,000-step Earth–Moon run spends 85% of `run.execute` inserting frames and
+  14% simulating. M6.3–M6.8 sped up the 14%. Faster frame writes (COPY, fewer round trips) are the next real win.
+- **M6.7 gained less than the profile promised** (−25% vs ~55% interpretive share): a closure call still costs.
+- **M6.9 (timestep once per round) was dropped.** A lockstep Clock agent can only see the previous round's dt
+  (`agent!` reads steps starting before t), or must live at step midpoints. Either way 2-body runs get ~30–40% slower.
+  Better design, not built: bodies consume absolute `agent!(…)` queries so the engine can compute the timestep once
+  per snapshot, bit-identically. Worth it only if 32-body runs matter (timestep = 63% of one).
+- **gunicorn 27 opens a control socket under `$HOME`**, which fails in a read-only, home-less container. Disabled.
+- `store.py` imports `doctest` at module level: about half of a short process's start-up (once per process).
+- My README total for M6.7+M6.8 at 2 bodies (−33%) mixed two A/B sessions. Re-measured in one session: −26%.
+- One full-suite run hung during M6.2 with an intermediate version (a positional-argument bug). It didn't recur
+  after the fix (5 clean runs); the cause wasn't pinned down.
+
+### Evidence
+Sim numbers: `cd app && uv run --no-project --python 3.12 python bench.py {build|step} 2 8 32` (best of 3–5; A/B rows
+alternate two worktrees in one session). Docker rows: an isolated compose project (`COMPOSE_PROJECT_NAME=sedaro-m6check`).
+| Date | Metric | Command | Before | After |
+|---|---|---|---|---|
+| 2026-11-24 | Simulator build, 2 / 8 / 32 bodies | `bench.py build 2 8 32 --repeat 5` | 61.1 / 257.4 / 1074.4 ms (`7aa5a75`) | **3.7 / 4.3 / 8.8 ms** |
+| 2026-11-24 | Step cost per body-step, 2 / 8 / 32 bodies × 2000 (M6.7+M6.8) | `bench.py step … --iterations 2000 --repeat 5`, A/B vs `e009184` | 8.4–8.7 / 20.9–21.7 / 128–130 µs | **6.2–6.4 / 15.0–15.1 / 107–108 µs** (−26 / −29 / −17%) |
+| 2026-11-24 | …of which M6.7 alone / M6.8 alone | same, A/B vs the commit before each | — | −25 / −16 / ~0% · −9 / −24 / −11% |
+| 2026-11-24 | Frames unchanged by M6.7/M6.8 | `pytest tests/test_sim_golden.py` (SHA-256 of every frame) | — | bit-identical |
+| 2026-11-24 | Top of `simulate()`, 2 bodies | `make profile` + `perf_shares.py --within simulator.py:Simulator.simulate` | `__getitem__` 86% self (`e221a6f`) | no store function > 8.1% self |
+| 2026-11-24 | M6.6–M6.9 gate, 2 bodies × 50000 / 32 × 500 | same | — | `find` 30.6 / 6.6% · `read` 14.7 / 10.2% · `timestep_manager` 6.9 / 62.6% |
+| 2026-11-24 | One run as one trace (Earth–Moon × 5,000) | `make obs`, then Jaeger `/api/v3/traces` | two log lines | 1 trace, 261 spans, API + worker |
+| 2026-11-24 | Where `run.execute` (851 ms) goes | sum of span durations | — | `db.frames.insert` 723 ms (85%) · `sim.step` 122 ms (14%) |
+| 2026-11-25 | Queue wait, idle worker, 10 runs | `POST /runs`, `started_at − created_at` | median 657 ms, max 722 | **median 7 ms, max 9** |
+| 2026-11-25 | Image size: app / web | `docker images` | 1.74 GB / 2 GB | **315 MB / 97.9 MB** |
+| 2026-11-25 | Process uid: app, worker / web / db | `docker compose exec … id -u` · `docker compose top` | 0 / 0 / 70 | **10001 / 101 / 70** |
+| 2026-11-25 | Hardened stack end to end | `docker compose up --build --wait`, a run, its stream, `/runs/<id>` | — | healthy; 21 frame events + `done`; SPA route 200 |
+| 2026-11-25 | Tests (pytest / cargo / vitest) | `make test` | 201 / 9 / 113 | **250 / 14 / 113** |
+
+**Re-verify:** `make obs`, run the figure-8 preset, open Jaeger at http://localhost:16686 → `sedaro-nano-worker`.
+
 ## M5 — Live playback UI
 **Merged:** 2026-11-24 · **PR:** [#17](https://github.com/kennethsarip/sedaro-nano/pull/17)
 

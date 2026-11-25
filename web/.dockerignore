@@ -1,0 +1,5 @@
+# The web image installs its own Linux node_modules (npm ci) and builds its own dist/.
+node_modules
+dist
+Dockerfile
+.dockerignore

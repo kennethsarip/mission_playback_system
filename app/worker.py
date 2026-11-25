@@ -18,29 +18,54 @@ import os
 import signal
 import socket
 import threading
+import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
+from datetime import datetime
 from types import FrameType
 from typing import Any
 
+import psycopg
+from opentelemetry.instrumentation.utils import suppress_instrumentation
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.trace import (
+    NoOpTracerProvider,
+    Span,
+    SpanKind,
+    Status,
+    StatusCode,
+    Tracer,
+    get_current_span,
+)
 from sqlalchemy import Engine, case, cast, delete, func, insert, select, update
 from sqlalchemy.exc import SQLAlchemyError
 
 from db import make_engine
 from db.models import Frame, Run, RunStatus, run_status
-from db.notify import notify
+from db.notify import RUNS_QUEUED, listen_url, notify
 from modsim import initial_state
 from settings import FRAME_BATCH_SIZE_DEFAULT, frame_batch_size
 from simulator import OnFrame, Simulator
 from store import QRangeStore
+from telemetry import (
+    context_from_traceparent,
+    instrument_engine,
+    tracer_provider_from_env,
+    unix_nanos,
+)
 
 log = logging.getLogger("worker")
 
 HEARTBEAT_SECONDS = 5.0
 STALE_AFTER_SECONDS = 30.0
 MAX_ATTEMPTS = 3
-POLL_SECONDS = 1.0
+# An idle worker waits for a `runs_queued` notification; the poll is only the fallback for runs
+# nobody announced (a reclaimed run) or a missed notification.
+POLL_SECONDS = 5.0
+# How often an idle wait checks for stop(), so SIGTERM ends it promptly.
+STOP_CHECK_SECONDS = 0.5
 
 
 class RunLost(Exception):
@@ -57,6 +82,9 @@ class ClaimedRun:
     scenario: dict[str, Any]
     iterations: int
     seed: int
+    created_at: datetime
+    started_at: datetime
+    traceparent: str | None  # the POST /runs request's trace, continued by the worker
 
 
 class FrameBuffer:
@@ -102,12 +130,45 @@ class FrameBuffer:
         return frames
 
 
-def simulate(scenario: dict[str, Any], iterations: int, on_frame: OnFrame) -> None:
+class RunSpans:
+    """The spans inside one run's execution: `sim.build`, then per batch a `sim.step` (computing
+    it) followed by a `db.frames.insert` (writing it, with its SQL nested). Each starts when the
+    previous ends, so the trace reads as a timeline of where the run's time went."""
+
+    def __init__(self, tracer: Tracer):
+        self._tracer = tracer
+        self._step: Span | None = None
+
+    @contextmanager
+    def build(self, agents: int) -> Iterator[None]:
+        with self._tracer.start_as_current_span("sim.build", attributes={"agents": agents}):
+            yield
+        self._step = self._tracer.start_span("sim.step")
+
+    @contextmanager
+    def insert(self, frames: int, last: bool = False) -> Iterator[None]:
+        self.close()
+        with self._tracer.start_as_current_span("db.frames.insert", attributes={"frames": frames}):
+            yield
+        if not last:
+            self._step = self._tracer.start_span("sim.step")
+
+    def close(self) -> None:
+        if self._step is not None:
+            self._step.end()
+            self._step = None
+
+
+def simulate(
+    scenario: dict[str, Any], iterations: int, on_frame: OnFrame, spans: RunSpans | None = None
+) -> None:
     """Run a scenario, handing each committed step to `on_frame`. Deterministic for a given input.
 
     History isn't kept: memory stays constant however long the run.
     """
-    sim = Simulator(QRangeStore(), initial_state(scenario["agents"]), keep_history=False)
+    agents = scenario["agents"]
+    with spans.build(len(agents)) if spans else nullcontext():
+        sim = Simulator(QRangeStore(), initial_state(agents), keep_history=False)
     sim.simulate(iterations, on_frame)
 
 
@@ -131,8 +192,11 @@ class Heartbeat:
         self._thread = threading.Thread(target=self._loop, name=f"heartbeat-{run_id}", daemon=True)
 
     def beat(self) -> bool:
-        """Refresh the heartbeat. False if this worker no longer owns the run."""
-        with self.engine.begin() as conn:
+        """Refresh the heartbeat. False if this worker no longer owns the run.
+
+        Untraced: it runs every few seconds on its own thread, outside the run's trace, and each
+        beat would otherwise be a one-span trace of its own."""
+        with suppress_instrumentation(), self.engine.begin() as conn:
             updated = conn.execute(
                 update(Run)
                 .where(
@@ -168,6 +232,53 @@ class Heartbeat:
         self._thread.join()
 
 
+class QueueListener:
+    """A LISTEN connection on `runs_queued`, so an idle worker wakes the moment a run is queued.
+
+    Optional by design: if the connection can't be opened or breaks, the error is logged and the
+    worker polls instead, reconnecting on its next idle wait. A missed wake-up only delays a run
+    until the next poll, because the runs table, not the notification, is the queue.
+    """
+
+    def __init__(self, url: str):
+        self._url = url
+        self._conn: psycopg.Connection | None = None
+
+    def _connect(self) -> psycopg.Connection:
+        if self._conn is None:
+            conn = psycopg.connect(self._url, autocommit=True, connect_timeout=5)
+            conn.execute(f"LISTEN {RUNS_QUEUED}")
+            self._conn = conn
+        return self._conn
+
+    def open(self) -> None:
+        """LISTEN before the first claim, so a run queued in between still wakes the worker."""
+        try:
+            self._connect()
+        except psycopg.Error:
+            log.warning("listening for queued runs failed; polling instead", exc_info=True)
+
+    def wait(self, seconds: float, stopping: threading.Event) -> bool:
+        """Block until a run is queued (True), `seconds` pass, or `stopping` is set (False)."""
+        deadline = time.monotonic() + seconds
+        while not stopping.is_set() and (left := deadline - time.monotonic()) > 0:
+            timeout = min(left, STOP_CHECK_SECONDS)
+            try:
+                if list(self._connect().notifies(timeout=timeout, stop_after=1)):
+                    return True
+            except psycopg.Error:
+                log.warning("listening for queued runs failed; polling instead", exc_info=True)
+                self.close()
+                stopping.wait(left)  # sleep out this poll, as a worker without a listener would
+                return False
+        return False
+
+    def close(self) -> None:
+        if self._conn is not None:
+            self._conn.close()
+            self._conn = None
+
+
 class Worker:
     def __init__(
         self,
@@ -179,8 +290,13 @@ class Worker:
         max_attempts: int = MAX_ATTEMPTS,
         poll_seconds: float = POLL_SECONDS,
         batch_steps: int = FRAME_BATCH_SIZE_DEFAULT,
+        tracer_provider: TracerProvider | None = None,
+        listen_url: str | None = None,
     ):
+        """`listen_url` enables waking on `runs_queued`; without it the worker only polls."""
         self.engine = engine
+        self.listen_url = listen_url
+        self.tracer = (tracer_provider or NoOpTracerProvider()).get_tracer("sedaro-nano.worker")
         self.worker_id = worker_id
         self.heartbeat_seconds = heartbeat_seconds
         self.stale_after_seconds = stale_after_seconds
@@ -263,7 +379,15 @@ class Worker:
                     worker_id=self.worker_id,
                     attempts=Run.attempts + 1,
                 )
-                .returning(Run.id, Run.scenario, Run.iterations, Run.seed)
+                .returning(
+                    Run.id,
+                    Run.scenario,
+                    Run.iterations,
+                    Run.seed,
+                    Run.created_at,
+                    Run.started_at,
+                    Run.traceparent,
+                )
             ).first()
             if row:
                 notify(conn, row.id, RunStatus.RUNNING.value)
@@ -312,47 +436,102 @@ class Worker:
             raise RunCancelled(run_id)
 
     def execute(self, run: ClaimedRun) -> None:
+        """Run a claimed run to the end, as part of the trace of the request that queued it."""
         log.info("run %s: started (%d iterations)", run.id, run.iterations)
+        parent = context_from_traceparent(run.traceparent)
+        attributes = {"run.id": str(run.id), "run.iterations": run.iterations}
+        with self.tracer.start_as_current_span(
+            "run.execute",
+            context=parent,
+            kind=SpanKind.CONSUMER,
+            attributes={**attributes, "worker.id": self.worker_id},
+            record_exception=False,
+            set_status_on_exception=False,
+        ) as span:
+            # The wait sits beside the execution, under the POST that queued the run. With no trace
+            # to continue, it goes under the execution, so the run is still one trace.
+            continued = get_current_span(parent).get_span_context().is_valid
+            self.tracer.start_span(
+                "queue.wait",
+                context=parent if continued else None,
+                start_time=unix_nanos(run.created_at),
+                attributes=attributes,
+            ).end(end_time=unix_nanos(run.started_at))
+            outcome = self._execute(run, span)
+            span.set_attribute("run.status", outcome)
+
+    def _execute(self, run: ClaimedRun, span: Span) -> str:
+        """Simulate, streaming frames out in batches. Returns the outcome for the trace."""
         buffer = FrameBuffer(initial_state(run.scenario["agents"]), self.batch_steps)
+        spans = RunSpans(self.tracer)
 
         def on_frame(t_start: float, t_end: float, state: dict) -> None:
             buffer.add(t_start, t_end, state)
             if buffer.full():
-                self._commit(run.id, buffer.take())
+                frames = buffer.take()
+                with spans.insert(len(frames)):
+                    self._commit(run.id, frames)
+
+        def finish(status: RunStatus, error: str | None = None) -> None:
+            frames = buffer.take()
+            with spans.insert(len(frames), last=True):
+                self._commit(run.id, frames, status, error)
 
         with Heartbeat(self.engine, run.id, self.worker_id, self.heartbeat_seconds):
             try:
-                simulate(run.scenario, run.iterations, on_frame)
-                self._commit(run.id, buffer.take(), RunStatus.SUCCEEDED)
+                simulate(run.scenario, run.iterations, on_frame, spans=spans)
+                finish(RunStatus.SUCCEEDED)
                 log.info("run %s: succeeded", run.id)
+                return RunStatus.SUCCEEDED.value
             except RunCancelled:
                 log.info("run %s: cancelled", run.id)
+                return RunStatus.CANCELLED.value
             except RunLost:
                 log.warning("run %s was reclaimed by another worker; stopped", run.id)
+                return "lost"
             except Exception as err:
                 # Any simulation error fails this run only; the worker keeps serving the queue.
                 # Frames already written stay, so the failure can be inspected.
                 log.exception("run %s: failed", run.id)
+                span.record_exception(err)
+                span.set_status(Status(StatusCode.ERROR, f"{type(err).__name__}: {err}"))
                 try:
-                    self._commit(
-                        run.id, buffer.take(), RunStatus.FAILED, f"{type(err).__name__}: {err}"
-                    )
+                    finish(RunStatus.FAILED, f"{type(err).__name__}: {err}")
                 except RunLost:
                     log.warning("run %s was reclaimed before its failure was recorded", run.id)
+                    return "lost"
+                return RunStatus.FAILED.value
+            finally:
+                spans.close()
 
     def run_once(self) -> bool:
-        """Reclaim stale runs, then execute one queued run. False if the queue was empty."""
-        self.reclaim_stale()
-        run = self.claim()
+        """Reclaim stale runs, then execute one queued run. False if the queue was empty.
+
+        The polling is untraced: an idle worker runs it every second, and the run's trace covers
+        the wait as `queue.wait` instead."""
+        with suppress_instrumentation():
+            self.reclaim_stale()
+            run = self.claim()
         if run is None:
             return False
         self.execute(run)
         return True
 
     def run_forever(self) -> None:
-        while not self.stopping:
-            if not self.run_once():
-                self._stop.wait(self.poll_seconds)
+        listener = QueueListener(self.listen_url) if self.listen_url else None
+        if listener:
+            listener.open()
+        try:
+            while not self.stopping:
+                if self.run_once():
+                    continue
+                if listener:
+                    listener.wait(self.poll_seconds, self._stop)
+                else:
+                    self._stop.wait(self.poll_seconds)
+        finally:
+            if listener:
+                listener.close()
         log.info("worker %s stopped", self.worker_id)
 
 
@@ -375,12 +554,23 @@ def main() -> None:
     # look like the owner of runs its previous incarnation claimed.
     worker_id = f"{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
     engine = make_engine()
-    worker = Worker(engine, worker_id, batch_steps=frame_batch_size())
+    provider = tracer_provider_from_env("sedaro-nano-worker")
+    if provider is not None:
+        instrument_engine(engine, provider)
+    worker = Worker(
+        engine,
+        worker_id,
+        batch_steps=frame_batch_size(),
+        tracer_provider=provider,
+        listen_url=listen_url(engine),
+    )
     install_signal_handlers(worker)
     log.info("worker %s waiting for runs", worker_id)
     try:
         worker.run_forever()
     finally:
+        if provider is not None:
+            provider.shutdown()  # flush the last spans before exiting
         engine.dispose()
 
 

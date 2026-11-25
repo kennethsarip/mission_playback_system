@@ -117,7 +117,7 @@ def test_last_event_id_resumes_after_that_frame(client, engine):
 
 
 def test_a_failed_run_ends_with_an_error_event(client, engine, monkeypatch):
-    def explode(scenario, iterations, on_frame):
+    def explode(scenario, iterations, on_frame, **_):
         raise RuntimeError("boom")
 
     monkeypatch.setattr(worker_module, "simulate", explode)
