@@ -1,0 +1,9 @@
+# Runtime dependencies (hand-edited). `make lock` compiles them into requirements.txt, the pinned lockfile
+# that Docker, CI and pip-audit install from.
+alembic~=1.20
+flask~=3.1
+flask-cors~=6.0
+gunicorn~=27.0
+psycopg[binary]~=3.3
+pydantic~=2.14
+SQLAlchemy~=2.1

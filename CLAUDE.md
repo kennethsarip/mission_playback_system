@@ -95,7 +95,7 @@ prototype pollution in lodash; CORS handling flaws in flask-cors.*
 | CI | GitHub Actions (checkout/setup-node/setup-uv v7): python, rust, web, docker, audit jobs. Python tools: pytest 9, ruff 0.17, pip-audit 2.10 | Production-MR quality bar |
 | Security | Non-root slim multi-stage images; `pip-audit`/`npm audit`/`cargo audit` + Dependabot | Cheap, visible wins. A full threat model is future work |
 | Clustering | Docker Compose `--scale worker=N`; Kustomize manifests on `kind` | Reviewers can run it locally. kind is first to cut |
-| Local tooling | `uv` for Python (host has 3.14: **always pin 3.12**), cargo, npm, Docker | — |
+| Local tooling | `uv` for Python (host has 3.14: **always pin 3.12**), cargo, npm, Docker. Python deps: pip-tools layout, `requirements*.in` → `uv pip compile --universal` → pinned `requirements*.txt` (M6) | Reproducible installs, and Dependabot's `pip` ecosystem understands the layout |
 
 ## 5. Repo map
 
@@ -113,7 +113,8 @@ app/                    Python backend
   test.py               Manual smoke script (superseded by app/tests/)
   query_tutorial.md     Upstream tutorial for the query language
   tests/                pytest suite (conftest: throwaway Postgres DB per session, emptied per test; Flask client)
-  pyproject.toml        ruff + pytest config · requirements-dev.txt: pytest, ruff, pip-audit
+  pyproject.toml        ruff + pytest config
+  requirements*.in      hand-edited deps (runtime · dev: pytest, ruff, pip-audit) → `make lock` → pinned requirements*.txt
   presets.py            Earth–Moon, figure-8, inner solar system (served by GET /presets)
   settings.py           env settings shared by API and worker (FRAME_BATCH_SIZE)
   gunicorn.conf.py      API server: gthread workers (each SSE stream holds a thread)
@@ -149,6 +150,7 @@ cd web && npm install && npx tsc --noEmit
 make check                                                   # lint + test + audit: every CI job except the Docker build
 make db                                                      # start the compose Postgres (make test-py does this; tests use a throwaway DB on it)
 make fmt                                                     # auto-format Python and Rust
+make lock                                                    # re-pin app/requirements*.txt after editing the .in files
 make up                                                      # docker compose up, recreating the node_modules volume
 ```
 Don't claim a command passes unless you ran it. Mark commands that don't exist yet as *planned*.

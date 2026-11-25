@@ -9,7 +9,7 @@ POSTGRES_PASSWORD ?= sedaro
 
 PY := uv run --quiet --no-project --python 3.12 --with-requirements requirements.txt --with-requirements requirements-dev.txt
 
-.PHONY: check lint test audit build up down fmt profile lint-py lint-rust lint-web test-py test-rust test-web parser db
+.PHONY: check lint test audit build up down fmt profile lock lint-py lint-rust lint-web test-py test-rust test-web parser db
 
 check: lint test audit
 
@@ -50,6 +50,12 @@ audit:
 	cd app && $(PY) pip-audit -r requirements.txt
 	cd web && npm audit --audit-level=high
 	cd queries && cargo audit
+
+# Re-pin the Python lockfiles after editing app/requirements*.in (pip-tools layout, which Dependabot
+# understands). The dev lock is constrained by the runtime one, so shared packages match.
+lock:
+	cd app && uv pip compile -q --universal --python-version 3.12 requirements.in -o requirements.txt
+	cd app && uv pip compile -q --universal --python-version 3.12 requirements-dev.in -c requirements.txt -o requirements-dev.txt
 
 fmt:
 	cd app && $(PY) ruff format . && $(PY) ruff check --fix --exit-zero .
