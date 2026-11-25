@@ -69,7 +69,7 @@ the playback clock lets users control time · tracing and profiles *prove* the s
 | Physics | `simulate()` reads the universe at `t - 0.001` (magic epsilon) | Snapshot reads across agents are ambiguous | ✅ M2.5 |
 | Parser | Grammar regex `[a-zA-z0-9]` (`A-z` also matches `` [\]^_` ``) | `queries/src/grammar.lalrpop` | ✅ M2.6 |
 | Perf | `QRangeStore.__getitem__` scans every record | 500 / 2000 / 5000 iterations: 0.03 / 0.31 / **1.78 s** (quadratic) | ✅ M4.2 |
-| Perf | `parse_query` spawns one subprocess per query | 20 spawns for 2 bodies (~0.09 s warm), grows with agent count | M6.3 |
+| Perf | `parse_query` spawns one subprocess per query | 20 spawns for 2 bodies (~0.09 s warm), grows with agent count | ✅ M6.3 |
 | Backend | Whole run runs inside the request; saved as one JSON string in one SQLite row; only the latest run is retrievable | `app/app.py` | ✅ M3, M4 |
 | Platform | No CI, no lint, no tests beyond doctests (which run on import); `flask run --debug` as root | `app/Dockerfile`, `app/store.py` | CI/lint/tests ✅ M1 · containers M6 |
 | Security | 24 known-vulnerable npm packages (2 critical, 14 high) + 3 advisories in `flask-cors` 5.0.1 | §11 | ✅ M1.6 (now 0) |
@@ -85,7 +85,7 @@ prototype pollution in lodash; CORS handling flaws in flask-cors.*
 | Layer | Choice | Why (don't revisit without a reason in the PR description and this table) |
 |---|---|---|
 | Sim | Python 3.12, drift-kick-drift leapfrog, adaptive dt (✅ M2), N bodies in plain-float arithmetic (M4.3: numpy's per-call cost dominated at ≤ 32 bodies) | Keep Sedaro's state-manager design; fix it, don't rewrite it |
-| Query parser | Rust 2021 + LALRPOP 0.23, called as a subprocess (**cached and batched** in M6.3). The Docker builder is `rust:1.99`. **Must stay ≥ 1.85**, because dependencies now use Rust's 2024 edition | Most of the speed win without a build-system change (no PyO3) |
+| Query parser | Rust 2021 + LALRPOP 0.23, called as a subprocess (**batched** since M6.3: one process per simulation build). The Docker builder is `rust:1.99`. **Must stay ≥ 1.85**, because dependencies now use Rust's 2024 edition | Most of the speed win without a build-system change (no PyO3) |
 | API | **Flask 3** + SQLAlchemy 2 + **Pydantic v2**, gunicorn `gthread` | Respects existing code. FastAPI is a big rewrite for little product gain |
 | Storage | **Postgres 16**: `runs`, `frames`, `sweeps`; Alembic migrations | Concurrent writers, range queries, `LISTEN/NOTIFY` |
 | Jobs | **Postgres as the queue** (`SELECT … FOR UPDATE SKIP LOCKED`) + a worker process | One dependency, and queue state is transactional with run state. No Celery/Redis |
@@ -109,6 +109,7 @@ app/                    Python backend
   simulator.py          Sim runtime (build graph, run state managers, write store)
   modsim.py             Physics state managers, agent definitions, default data
   store.py              QRangeStore (range → value store)
+  bench.py              Simulator build/step benchmark: the source of §11's sim numbers
   test.py               Manual smoke script (superseded by app/tests/)
   query_tutorial.md     Upstream tutorial for the query language
   tests/                pytest suite (conftest: throwaway Postgres DB per session, emptied per test; Flask client)
@@ -288,7 +289,7 @@ flamegraphs · debug server as root in ~1 GB images → gunicorn as a non-root u
 |---|---|---|---|
 | M6.1 | **Tracing setup.** `app/telemetry.py` configures OpenTelemetry: automatic spans for every Flask request and SQL query, exported to Jaeger. Jaeger runs only when asked (`docker compose --profile obs up`), so the default stack stays light | Jaeger shows a request with its SQL spans | ☐ |
 | M6.2 | **One trace per run, end to end.** The API saves the trace id on the run row (`traceparent`). The worker continues that trace and adds spans `sim.build`, `sim.step` (per batch) and `db.frames.insert` | A single trace shows POST → queue wait → simulation → inserts | ☐ |
-| M6.3 | **Faster simulator start-up.** Today every query spawns the Rust binary separately (20 spawns for 2 bodies, growing with every body added). The binary gains a batch mode (JSON array of queries in → JSON array of results out), and Python sends all unique queries in one call and caches them. Binary path via `QUERY_PARSER_BIN` | Build time stays flat as the body count grows (§11) | ☐ |
+| M6.3 | **Faster simulator start-up.** Today every query spawns the Rust binary separately (20 spawns for 2 bodies, growing with every body added). The binary gains a batch mode (JSON array of queries in → JSON array of results out), and Python sends all unique queries in one call and caches them. Binary path via `QUERY_PARSER_BIN` | Build time stays flat as the body count grows (§11) | ✅ |
 | M6.4 | **Flamegraphs, before and after.** `make profile` runs a fixed scenario under `py-spy` and saves an SVG flamegraph to `files/perf/`. It's run on the original code (commit `e221a6f`, in a temporary worktree) and on the current code | §11 rows + images ready for the README | ☐ |
 | M6.5 | **Production containers.** API already on gunicorn since M4.5 (no `--debug`); worker separate, healthchecks with `depends_on: service_healthy`. Images are multi-stage: Rust compiled in a builder, shipped on `python:3.12-slim` without compilers. A non-root `USER`. The web image serves a static build via unprivileged nginx. Hot-reload dev mode moves to a compose override (`make dev`) | `id -u` ≠ 0 in every container. Image sizes before/after in §11 | ☐ |
 | M6.6 | **Worker wakes on new runs.** `POST /runs` sends `NOTIFY runs_queued` in its insert transaction. The worker `LISTEN`s and claims at once instead of polling every 1 s, which is most of today's first-frame latency. The poll stays as a slow fallback for reclaimed runs and missed notifications | Queue wait (`created_at` → `started_at`) before/after in §11 | ☐ |
@@ -355,6 +356,9 @@ Append rows; never edit old ones. The rows below are the original code's baselin
 | 2026-11-24 | `e221a6f` | npm vulnerabilities | `cd web && npm audit` | 24 (2 critical, 14 high, 6 moderate, 2 low) |
 | 2026-11-24 | `e221a6f` | correction (M2): build re-measured warm, 5 runs | count `parse_query` calls during `Simulator(...)` | 20 parser calls (not 10), 0.08–0.10 s; the 0.195 s above was a cold start |
 | 2026-11-24 | `e221a6f` | Python vulnerabilities | `cd app && uvx --python 3.12 pip-audit -r requirements.txt` | 3 (flask-cors 5.0.1 → 6.0.0) |
+| 2026-11-24 | `7aa5a75` | M6.3 before: simulator build, 2 / 8 / 32 bodies (ring scenario), best of 5 | `cd app && uv run --no-project --python 3.12 python bench.py build 2 8 32 --repeat 5` | 61.1 / 257.4 / 1074.4 ms (10 spawns per body) |
+| 2026-11-24 | M6.3 | M6.3 after: same | same | **3.7 / 4.3 / 8.8 ms** (1 spawn per build; 16× / 60× / 122×) |
+| 2026-11-24 | `7aa5a75` | step cost baseline for M6.7–M6.9: 2 / 8 / 32 bodies × 500 iterations, best of 3 | `cd app && uv run --no-project --python 3.12 python bench.py step 2 8 32` | 8.1 / 16.3 / 165.5 µs per body-step (0.008 / 0.065 / 2.649 s) |
 
 ## 12. Working process
 

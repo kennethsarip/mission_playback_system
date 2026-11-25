@@ -2,30 +2,51 @@
 
 import json
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from functools import reduce
 from operator import __or__
 
 from modsim import body_agents
+from settings import query_parser_bin
 from store import QRangeStore
 
 # on_frame(t_start, t_end, state): one committed step of one agent.
 OnFrame = Callable[[float, float, dict], None]
 
 
-def parse_query(query):
-    # NOTE: The query parser is invoked via a subprocess call to the Rust binary
-    popen = subprocess.Popen(
-        "../queries/target/release/sedaro-nano-queries",
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
+class QueryParseError(Exception):
+    """A query didn't parse, or the parser binary misbehaved."""
+
+
+def parse_queries(queries: Iterable[str]) -> dict[str, dict]:
+    """Parse queries into JSON ASTs with the Rust binary: every unique query in one process.
+
+    One process per build instead of one per query (10 per body), so build time no longer grows
+    with the number of process starts. The output crosses a process boundary, so its shape is
+    checked before the simulator trusts it.
+    """
+    unique = sorted(set(queries))
+    if not unique:
+        return {}
+    binary = query_parser_bin()
+    result = subprocess.run(
+        [binary, "--batch"], input=json.dumps(unique), capture_output=True, text=True, check=False
     )
-    (stdout, stderr) = popen.communicate(query)
-    if popen.returncode:
-        raise Exception(f"Parsing query failed: {stderr}")
-    return json.loads(stdout)
+    if result.returncode:
+        raise QueryParseError(f"Parsing query failed: {result.stderr.strip()}")
+    try:
+        asts = json.loads(result.stdout)
+    except json.JSONDecodeError as err:
+        raise QueryParseError(f"{binary} gave unexpected output: {err}") from err
+    if (
+        not isinstance(asts, list)
+        or len(asts) != len(unique)
+        or not all(isinstance(ast, dict) and "kind" in ast for ast in asts)
+    ):
+        raise QueryParseError(
+            f"{binary} gave unexpected output for {len(unique)} queries: {result.stdout[:200]!r}"
+        )
+    return dict(zip(unique, asts, strict=True))
 
 
 class Simulator:
@@ -71,11 +92,14 @@ class Simulator:
         self.sim_graph = {}
         if agents is None:
             agents = body_agents(list(init))
+        asts = parse_queries(
+            q for sms in agents.values() for sm in sms for q in (sm["consumed"], sm["produced"])
+        )
         for agentId, sms in agents.items():
             agent = []
             for sm in sms:
-                consumed = parse_query(sm["consumed"])["content"]
-                produced = parse_query(sm["produced"])
+                consumed = asts[sm["consumed"]]["content"]
+                produced = asts[sm["produced"]]
                 func = sm["function"]
                 agent.append({"func": func, "consumed": consumed, "produced": produced})
             self.sim_graph[agentId] = agent

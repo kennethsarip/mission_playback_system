@@ -4,9 +4,13 @@ Custom agent definitions are passed in place of the physics bodies, so these tes
 engine on its own.
 """
 
+import json
+import subprocess
+
 import pytest
 
-from simulator import Simulator, parse_query
+from modsim import DEFAULT_SCENARIO, body_agents, initial_state
+from simulator import QueryParseError, Simulator, parse_queries
 from store import QRangeStore
 
 
@@ -21,16 +25,87 @@ def build(monkeypatch, agents: dict, init: dict) -> Simulator:
 INIT = {"A": {"time": 0.0, "timeStep": 1.0, "x": 1.0, "y": 10.0}}
 
 
-def test_parse_query_returns_the_json_ast():
-    assert parse_query("prev!(time)") == {
-        "kind": "Prev",
-        "content": {"kind": "Base", "content": "time"},
+def test_parse_queries_returns_the_json_ast_of_each_query():
+    assert parse_queries(["prev!(time)", "root!"]) == {
+        "prev!(time)": {"kind": "Prev", "content": {"kind": "Base", "content": "time"}},
+        "root!": {"kind": "Root"},
     }
 
 
-def test_parse_query_raises_with_the_parser_error_on_bad_input():
-    with pytest.raises(Exception, match="Parsing query failed"):
-        parse_query("prev!(")
+def test_parse_queries_of_nothing_starts_no_process(monkeypatch):
+    spawns = count_spawns(monkeypatch)
+    assert parse_queries([]) == {}
+    assert spawns == []
+
+
+def test_parse_queries_raises_naming_the_query_that_failed():
+    with pytest.raises(QueryParseError, match=r'Parsing query failed: .*query \d+ "prev!\("'):
+        parse_queries(["time", "prev!("])
+
+
+def count_spawns(monkeypatch) -> list[object]:
+    """Record every process the simulator starts (it calls subprocess.run, which uses Popen)."""
+    spawns: list[object] = []
+    real_popen = subprocess.Popen
+
+    def popen(*args, **kwargs):
+        spawns.append(args[0])
+        return real_popen(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    return spawns
+
+
+@pytest.mark.parametrize("bodies", [1, 2, 8, 32])
+def test_building_a_simulator_starts_the_parser_once_whatever_the_body_count(monkeypatch, bodies):
+    """Each body has 10 queries, so one process per query was 10·N spawns per build."""
+    scenario = {f"B{i}": DEFAULT_SCENARIO["Body1"] for i in range(bodies)}
+    spawns = count_spawns(monkeypatch)
+    Simulator(QRangeStore(), initial_state(scenario))
+    assert len(spawns) == 1
+
+
+def test_a_query_shared_by_many_agents_is_parsed_once(monkeypatch):
+    sent: list[list[str]] = []
+    real_run = subprocess.run
+
+    def run(cmd, *args, **kwargs):
+        sent.append(json.loads(kwargs["input"]))
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    agents = body_agents(["A", "B", "C"])
+    Simulator(QRangeStore(), initial_state({a: DEFAULT_SCENARIO["Body1"] for a in "ABC"}), agents)
+    (batch,) = sent
+    assert len(batch) == len(set(batch))
+    assert "(prev!(mass),)" in batch  # consumed by every body's mass manager, sent once
+
+
+def test_the_default_parser_path_does_not_depend_on_the_working_directory(monkeypatch, tmp_path):
+    monkeypatch.delenv("QUERY_PARSER_BIN", raising=False)
+    monkeypatch.chdir(tmp_path)
+    assert parse_queries(["time"]) == {"time": {"kind": "Base", "content": "time"}}
+
+
+def test_query_parser_bin_selects_the_binary(monkeypatch, tmp_path):
+    missing = tmp_path / "no-such-parser"
+    monkeypatch.setenv("QUERY_PARSER_BIN", str(missing))
+    with pytest.raises(FileNotFoundError, match="no-such-parser"):
+        parse_queries(["time"])
+
+
+@pytest.mark.parametrize(
+    "output",
+    ['{"kind": "Root"}', "[]", '[{"kind": "Root"}, {"kind": "Root"}]', '["Root"]', "not json"],
+)
+def test_malformed_parser_output_is_rejected(monkeypatch, tmp_path, output):
+    """The binary's stdout crosses a process boundary: one AST object per query, or an error."""
+    fake = tmp_path / "fake-parser"
+    fake.write_text(f"#!/bin/sh\ncat > /dev/null\nprintf '%s' '{output}'\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("QUERY_PARSER_BIN", str(fake))
+    with pytest.raises(QueryParseError, match="unexpected output"):
+        parse_queries(["time"])
 
 
 def test_state_managers_run_in_dependency_order_regardless_of_listing_order(monkeypatch):

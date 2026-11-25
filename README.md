@@ -93,7 +93,7 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
 - **Kept Flask, added Pydantic.** Respects the existing code. FastAPI would be a large rewrite with little product gain.
 - **Server-Sent Events, not WebSockets.** Data flows one way. SSE gives resume-after-reconnect (`Last-Event-ID`) for free.
 - **Postgres as both store and job queue** (`SKIP LOCKED`, `LISTEN/NOTIFY`). One dependency, and queue state is transactional with run state. A dedicated broker would only pay off at much higher throughput.
-- **Cached, batched query parsing instead of a native extension.** Most of the win without changing the build system.
+- **Batched query parsing instead of a native extension.** One parser process per simulation build (was one per query) gives a 16–122× faster build without changing the build system (no PyO3).
 - **Kustomize on kind for clustering.** Reviewers can run it locally for free, unlike cloud Terraform.
 - **Basic security in scope:** non-root, minimal containers and dependency audits in CI. A full threat model is future work.
 
@@ -101,7 +101,7 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
 | Metric | Before (upstream) | After |
 |---|---|---|
 | Simulate 500 / 2000 / 5000 iterations | 0.03 / 0.31 / 1.78 s (quadratic; 3.53 s at 5000 with M2's correct physics) | **0.016 / 0.063 / 0.155 s** (linear) |
-| Simulation build (query parsing) | ~0.09 s warm, 20 subprocess spawns for 2 bodies (one per query) | ⏳ |
+| Simulation build (query parsing), 2 / 8 / 32 bodies | ~0.09 s warm for 2 bodies: one parser process per query, 10 per body (61 / 257 / 1,074 ms) | **3.7 / 4.3 / 8.8 ms**: one process per build |
 | Earth–Moon separation over 17 orbits (a stable ellipse is 61–67) | 0.98 – 142 | **61.07 – 66.59** |
 | Max energy error over 17 orbits | 8.7 % | **0.00087 %** |
 | Time to submit a run (API response) | 0.18–0.28 s for 500 iterations, blocking until done | **0.007–0.018 s** for 5,000 (queued for a worker) |
