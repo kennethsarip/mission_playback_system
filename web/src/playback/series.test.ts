@@ -81,8 +81,8 @@ describe('series', () => {
 
   it('measures distances from the mass-weighted centre', () => {
     const b = new RunBuffer(['A', 'B'], 9);
-    b.add([frame(0, 'A', 0), frame(0, 'B', 4)]); // centre at x = 1 with masses 3 : 1
-    expect(distancesFromBarycentre(b, [3, 1], [0])).toEqual([[1], [3]]);
+    b.add([frame(0, 'A', 0), frame(0, 'B', 4)]); // masses 1 : 3 put the centre at x = 3, not 2
+    expect(distancesFromBarycentre(b, [1, 3], [0])).toEqual([[3], [1]]);
   });
 
   it('makes cube ranges around the data', () => {

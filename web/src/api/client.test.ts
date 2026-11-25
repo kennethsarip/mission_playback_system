@@ -85,6 +85,7 @@ describe('api client', () => {
       { path: 'scenario.agents.A.mass', message: 'Input should be greater than 0' },
       { path: 'iterations', message: 'too big' },
       'not a field error',
+      { path: 'seed' }, // no message
     ];
     fetchMock.mockResolvedValue(jsonResponse(422, { error: 'validation failed', detail }));
     const err = await api.createRun({ scenario: SCENARIO }).catch((e: unknown) => e);
@@ -102,6 +103,13 @@ describe('api client', () => {
     expect(err.status).toBe(404);
     expect(err.problem).toEqual({ error: 'not found' });
     expect(err.fieldErrors).toEqual([]);
+
+    // Even a detail list that looks like field errors only counts on a 422.
+    const detail = [{ path: 'iterations', message: 'nope' }];
+    fetchMock.mockResolvedValue(jsonResponse(400, { error: 'bad request', detail }));
+    const bad = (await api.getRun('r1').catch((e: unknown) => e)) as ApiError;
+    expect(bad.problem.detail).toEqual(detail);
+    expect(bad.fieldErrors).toEqual([]);
   });
 
   it('falls back to the status when the error body is not a Problem', async () => {
