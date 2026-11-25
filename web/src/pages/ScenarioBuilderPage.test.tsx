@@ -36,6 +36,10 @@ function RunPage() {
   return <p>run page {useParams().id}</p>;
 }
 
+function SweepPage() {
+  return <p>sweep page {useParams().id}</p>;
+}
+
 function renderPage() {
   render(
     <Theme>
@@ -44,6 +48,7 @@ function renderPage() {
           <Route path="/" element={<ScenarioBuilderPage />} />
           <Route path="/runs/:id" element={<RunPage />} />
           <Route path="/runs" element={<p>history</p>} />
+          <Route path="/sweeps/:id" element={<SweepPage />} />
         </Routes>
       </MemoryRouter>
     </Theme>,
@@ -53,12 +58,15 @@ function renderPage() {
 describe('ScenarioBuilderPage', () => {
   let fetchMock: ReturnType<typeof vi.fn>;
   let createResponse: () => Promise<Response>;
+  let sweepResponse: () => Promise<Response>;
 
   beforeEach(() => {
     createResponse = () => json(202, { id: 'run-1', status: 'queued' });
+    sweepResponse = () => json(202, { id: 'sweep-1', run_ids: ['r1', 'r2'] });
     fetchMock = vi.fn((url: string, init?: RequestInit) => {
       if (url === `${API_URL}/presets`) return json(200, { presets: PRESETS });
       if (url === `${API_URL}/runs` && init?.method === 'POST') return createResponse();
+      if (url === `${API_URL}/sweeps` && init?.method === 'POST') return sweepResponse();
       return json(404, { error: 'not found' });
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -209,5 +217,73 @@ describe('ScenarioBuilderPage', () => {
     for (const input of within(moon).getAllByRole('textbox')) {
       expect(input).toHaveAccessibleName();
     }
+  });
+
+  describe('sweeps', () => {
+    const posts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST');
+    const sweepOn = async () => {
+      renderPage();
+      await waitFor(() => expect(names()).toHaveLength(2));
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Run as a sweep' }));
+    };
+
+    it("launches a sweep of the last agent's speed as POST /sweeps and opens the sweep page", async () => {
+      await sweepOn();
+      expect(screen.getByLabelText('Swept agent')).toHaveDisplayValue('Moon');
+      expect(screen.getByLabelText('Swept field')).toHaveDisplayValue('velocity.y');
+      expect(screen.getByLabelText('Start')).toHaveValue('0.104');
+      expect(screen.getByLabelText('Stop')).toHaveValue('0.156');
+      fireEvent.click(screen.getByRole('button', { name: 'Run sweep (5 runs)' }));
+      expect(await screen.findByText('sweep page sweep-1')).toBeInTheDocument();
+      const [url, init] = posts()[0];
+      expect(url).toBe(`${API_URL}/sweeps`);
+      expect(JSON.parse((init as RequestInit).body as string)).toEqual({
+        base: { agents: { Earth: body(0, 0, 1), Moon: body(60, 0.13, 0.0123) } },
+        param_path: 'agents.Moon.velocity.y',
+        values: [0.104, 0.117, 0.13, 0.143, 0.156],
+        iterations: 500,
+      });
+    });
+
+    it("suggests a range around the newly picked field's value", async () => {
+      await sweepOn();
+      fireEvent.change(screen.getByLabelText('Swept field'), { target: { value: 'position.x' } });
+      expect(screen.getByLabelText('Start')).toHaveValue('48');
+      expect(screen.getByLabelText('Stop')).toHaveValue('72');
+      fireEvent.change(screen.getByLabelText('Swept agent'), { target: { value: screen.getByRole('option', { name: 'Earth' }).getAttribute('value') } });
+      expect([screen.getByLabelText('Start'), screen.getByLabelText('Stop')].map((e) => (e as HTMLInputElement).value)).toEqual(['-1', '1']);
+    });
+
+    it('takes a typed list of values instead of a range', async () => {
+      await sweepOn();
+      fireEvent.click(screen.getByRole('radio', { name: 'List' }));
+      type('Values', '0.1, 0.12 0.2');
+      fireEvent.click(screen.getByRole('button', { name: 'Run sweep (3 runs)' }));
+      await screen.findByText('sweep page sweep-1');
+      expect(JSON.parse((posts()[0][1] as RequestInit).body as string).values).toEqual([0.1, 0.12, 0.2]);
+    });
+
+    it('shows a bad range and does not submit it', async () => {
+      await sweepOn();
+      type('Count', '1');
+      fireEvent.click(screen.getByRole('button', { name: 'Run sweep' }));
+      expect(await screen.findByText('Count must be a whole number from 2 to 20')).toBeInTheDocument();
+      expect(posts()).toEqual([]);
+    });
+
+    it("shows the server's verdict on a value next to the values", async () => {
+      sweepResponse = () =>
+        json(422, { error: 'validation failed', detail: [{ path: 'values.1', message: 'agents.Moon.mass: too big' }] });
+      await sweepOn();
+      fireEvent.click(screen.getByRole('button', { name: 'Run sweep (5 runs)' }));
+      expect(await screen.findByText('value 2: agents.Moon.mass: too big')).toBeInTheDocument();
+    });
+
+    it('runs one simulation again once the sweep is turned off', async () => {
+      await sweepOn();
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Run as a sweep' }));
+      submit();
+      expect(await screen.findByText('run page run-1')).toBeInTheDocument();
+    });
   });
 });

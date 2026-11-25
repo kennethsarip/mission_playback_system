@@ -116,6 +116,10 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
   time, iterations and the energy drift, with high drift flagged, and links each run to its playback.
 - **Compare** (`/compare?a=…&b=…`, or tick two runs in the history): both runs on one playback clock, at the same
   simulation time whatever their step sizes, with run B drawn dashed over run A.
+- **Sweeps** (tick "Run as a sweep" in the builder): pick an agent's field and a range or a list of values, launch,
+  and watch `/sweeps/:id` fill in. Each value gets a trajectory thumbnail, and energy drift and closest approach are
+  charted against the value. The page follows every run over **one** SSE connection (`GET /sweeps/{id}/stream`),
+  and "Compare extremes" opens the first and last values on one clock.
 - **How:** frames go into per-agent typed arrays indexed by step, outside React state. Writes by step can't
   duplicate, and a burst of batches costs one render per screen refresh. Paths are thinned to ≤ 1,500 points per body.
   With 8 bodies × 5,000 steps the page holds ~57 fps (headless Chrome, software WebGL).

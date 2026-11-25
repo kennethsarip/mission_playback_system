@@ -11,11 +11,12 @@ export type StreamState = {
   connected: boolean;
 };
 
-const STATUSES: ReadonlySet<string> = new Set(['queued', 'running', 'succeeded', 'failed', 'cancelled']);
+export const STATUSES: ReadonlySet<string> = new Set(['queued', 'running', 'succeeded', 'failed', 'cancelled']);
 /** Retry delay when the browser has given up on the stream (it retries by itself otherwise). */
 export const REOPEN_MS = 3000;
 
-function parse(event: Event): Record<string, unknown> | null {
+/** The JSON object in an SSE message, or null if it is anything else. */
+export function parse(event: Event): Record<string, unknown> | null {
   try {
     const data: unknown = JSON.parse((event as MessageEvent<string>).data);
     return typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : null;

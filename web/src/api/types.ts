@@ -44,6 +44,11 @@ export type Problem = { error: string; detail?: unknown };
 
 export type RunCreate = { scenario: Scenario; iterations?: number; seed?: number };
 
+export type SweepCreate = { base: Scenario; param_path: string; values: number[]; iterations?: number; seed?: number };
+export type SweepCreated = { id: string; run_ids: string[] };
+/** `runs[i]` used `values[i]`. */
+export type Sweep = { id: string; param_path: string; values: number[]; runs: RunSummary[] };
+
 export type FramesQuery = {
   after_seq?: number;
   from_t?: number;
@@ -63,5 +68,18 @@ export const MAX_AGENTS = 32;
 export const MAX_ITERATIONS = 20_000;
 export const DEFAULT_ITERATIONS = 500;
 export const MAX_SEED = 2 ** 31 - 1;
+export const MIN_SWEEP_VALUES = 2;
+export const MAX_SWEEP_VALUES = 20;
+/** What a sweep can vary on an agent: `agents.<id>.<field>` (api/schemas.py numeric_fields). */
+export const SWEEPABLE_FIELDS = [
+  'position.x',
+  'position.y',
+  'position.z',
+  'velocity.x',
+  'velocity.y',
+  'velocity.z',
+  'mass',
+] as const;
+export type SweepField = (typeof SWEEPABLE_FIELDS)[number];
 
 export const FINISHED: ReadonlySet<RunStatus> = new Set(['succeeded', 'failed', 'cancelled']);

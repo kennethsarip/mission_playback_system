@@ -11,6 +11,9 @@ import type {
   RunCreate,
   RunsPage,
   RunSummary,
+  Sweep,
+  SweepCreate,
+  SweepCreated,
 } from './types';
 
 export class ApiError extends Error {
@@ -73,6 +76,7 @@ function query(params: Record<string, string | number | undefined>): string {
 }
 
 const runPath = (id: string) => `/runs/${encodeURIComponent(id)}`;
+const sweepPath = (id: string) => `/sweeps/${encodeURIComponent(id)}`;
 
 export const api = {
   presets: () => request<{ presets: Preset[] }>('/presets').then((body) => body.presets),
@@ -96,4 +100,16 @@ export const api = {
 
   /** URL for an EventSource: GET /runs/{id}/stream (Server-Sent Events). */
   streamUrl: (id: string) => `${API_URL}${runPath(id)}/stream`,
+
+  createSweep: (body: SweepCreate) =>
+    request<SweepCreated>('/sweeps', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+
+  getSweep: (id: string) => request<Sweep>(sweepPath(id)),
+
+  /** URL for an EventSource: GET /sweeps/{id}/stream, the whole sweep's run statuses. */
+  sweepStreamUrl: (id: string) => `${API_URL}${sweepPath(id)}/stream`,
 };
