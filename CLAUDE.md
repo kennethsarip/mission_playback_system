@@ -124,12 +124,12 @@ app/                    Python backend
 queries/                Rust query parser: LALRPOP grammar → JSON AST on stdout
 web/src/                React app. config.ts holds API_URL from VITE_API_URL · routes.ts · index.tsx (router)
   api/                  types.ts (mirrors §8) · client.ts (the only HTTP code; errors → ApiError/Problem)
-  scenario/draft.ts     builder form model: validation, 422 placement (pure)
-  playback/             runBuffer.ts (frames by step, outside React) · clock.ts (pure; mergeTimelines puts runs on one clock) · series.ts (thinning, derived values)
+  scenario/draft.ts     builder form model: validation, 422 placement (pure) · sweep.ts: the builder's sweep option (pure)
+  playback/             runBuffer.ts (frames by step, outside React) · clock.ts (pure; mergeTimelines puts runs on one clock) · series.ts (thinning, derived values) · thumbnail.ts (SVG x–y paths)
   history/format.ts     run-list display rules: drift formatting + HIGH_DRIFT threshold, body labels (pure)
-  hooks/                useScenarioBuilder · useRunStream (SSE) · useBufferVersion · usePlaybackClock · useRunPlayback (useRunSource + useRunCursor per run) · useComparePlayback (two runs, one clock) · useThrottled · useRunHistory (cursor pages)
-  pages/                ScenarioBuilderPage (/) · HistoryPage (/runs) · PlaybackPage (/runs/:id) · ComparePage (/compare?a&b)
-  components/           AgentFields · TextInput · PlaybackControls · TrajectoryPlot (layers: one per run) · TimeSeriesPlot · StatusBadge · CompareRunCard
+  hooks/                useScenarioBuilder · useRunStream (SSE) · useBufferVersion · usePlaybackClock · useRunPlayback (useRunSource + useRunCursor per run) · useComparePlayback (two runs, one clock) · useThrottled · useRunHistory (cursor pages) · useSweep (sweep stream + thumbnails)
+  pages/                ScenarioBuilderPage (/) · HistoryPage (/runs) · PlaybackPage (/runs/:id) · ComparePage (/compare?a&b) · SweepPage (/sweeps/:id)
+  components/           AgentFields · TextInput · PlaybackControls · TrajectoryPlot (layers: one per run) · TimeSeriesPlot · StatusBadge · CompareRunCard · SweepFields · SweepRunCard · SweepThumbnail · StatPlot
   test/                 FakeEventSource for hook/page tests
 scripts/worktree.sh     Creates a worktree for a parallel step (§12)
 docker-compose.dev.yml  `make dev` override: source mounts, gunicorn --reload, Vite dev server
@@ -310,7 +310,7 @@ varied (e.g. the Moon's starting speed), with the results compared. This is a sm
 | M7.2 | **Sweeps API.** `POST /sweeps` takes a base scenario, a parameter path such as `agents.Moon.velocity.y`, and 2–20 values, and creates one run per value in a single transaction (all or nothing). `GET /sweeps/{id}` returns them | An unknown parameter path → 422, and no runs are created | ✅ |
 | M7.3 | **History page** (`/runs`). A paginated table: status, bodies, created, iterations, energy drift, link to playback | Empty, loading and error states all handled | ✅ |
 | M7.4 | **Compare** (`/compare?a=…&b=…`). Two streams driven by one playback clock, trajectories overlaid in different styles | The two runs stay in sync while scrubbing | ✅ |
-| M7.5 | **Sweep UI.** Pick a parameter from the scenario's fields, enter values (or a start/stop/count helper), launch, then see small trajectory thumbnails per value plus a chart of a stat vs the parameter | Works on a 5-value sweep | ☐ |
+| M7.5 | **Sweep UI.** Pick a parameter from the scenario's fields, enter values (or a start/stop/count helper), launch, then see small trajectory thumbnails per value plus a chart of a stat vs the parameter | Works on a 5-value sweep | ✅ |
 
 **You verify:** sweep the Moon's starting speed over 5 values, open the history, compare the two extremes.
 
@@ -356,6 +356,7 @@ Append rows; never edit old ones. The rows below are the original code's baselin
 | 2026-11-25 | `780f31a` | `import store` time, best of 5 (warm) | `python -c "import time;t=time.perf_counter();import store;…"` | 14.0 ms (doctest imported at module level) → **0.6 ms** |
 | 2026-11-25 | M7.1 (on `780f31a`) | cost of accumulating run stats per step: best of 5, `simulate()` with a no-op `on_frame` vs `RunStats.add` | `cd app && uv run …` loop over `worker.simulate`, DEFAULT_SCENARIO × 5000 and `bench.ring_scenario(32)` × 500 | 2 bodies 0.067 → 0.080 s (+19 %, 13 ms) · 32 bodies 1.754 → 1.869 s (+6.5 %) |
 | 2026-11-25 | M7.1 | known-answer check: Kepler ellipse e = 0.5 from apoapsis r = 1, 400 steps (~1.2 orbits) | `pytest tests/test_stats.py` | closest approach = r_p = 1/3 within 0.1 %, at T/2 within 1 %; energy drift < 1e-4 |
+| 2026-11-25 | M7.5 | "You verify" on the compose stack (1 worker): Earth–Moon, Moon `velocity.y` × {0.8 … 1.2} of 0.13, 2000 iterations | `make up`, then `POST /sweeps` and read `GET /sweeps/{id}/stream` to `done` | 5 runs succeeded in 2.1 s, 9 `runs` events on one connection; drift 7.0e-6 … 5.6e-5; closest approach 30.9 (vy 0.104) → 61.1 (vy ≥ 0.13, the start) |
 
 ## 12. Working process
 

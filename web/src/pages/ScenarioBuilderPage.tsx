@@ -2,10 +2,12 @@ import { Box, Button, Callout, Flex, Heading, Text } from '@radix-ui/themes';
 import { Link, useNavigate } from 'react-router-dom';
 import { MAX_AGENTS } from 'api/types';
 import AgentFields from 'components/AgentFields';
+import SweepFields from 'components/SweepFields';
 import TextInput from 'components/TextInput';
 import { useScenarioBuilder } from 'hooks/useScenarioBuilder';
-import { Routes, runPath } from 'routes';
+import { Routes } from 'routes';
 import { type Errors, FORM_ERROR } from 'scenario/draft';
+import { sweepValues } from 'scenario/sweep';
 
 function focusFirstError(errors: Errors) {
   for (const field of Object.keys(errors)) {
@@ -17,9 +19,12 @@ function focusFirstError(errors: Errors) {
 /** `/`: build an N-agent scenario (or start from a preset) and launch it as a run. */
 export default function ScenarioBuilderPage() {
   const navigate = useNavigate();
-  const b = useScenarioBuilder((id) => navigate(runPath(id)));
+  const b = useScenarioBuilder(navigate);
   const { draft, errors } = b;
   const preset = b.presets?.find((p) => p.id === b.presetId);
+  const values = sweepValues(b.sweep);
+  const sweepLabel = typeof values === 'string' ? 'Run sweep' : `Run sweep (${values.length} runs)`;
+  const label = b.sweep.enabled ? sweepLabel : 'Run simulation';
 
   return (
     <Box p="5" style={{ maxWidth: 1100, margin: '0 auto' }}>
@@ -97,6 +102,7 @@ export default function ScenarioBuilderPage() {
               onRemove={b.removeAgent}
             />
           ))}
+          <SweepFields sweep={b.sweep} agents={draft.agents} errors={errors} onChange={b.setSweep} />
           <Flex gap="3" align="center">
             <Button
               type="button"
@@ -107,7 +113,7 @@ export default function ScenarioBuilderPage() {
               Add agent
             </Button>
             <Button type="submit" disabled={b.submitting}>
-              {b.submitting ? 'Starting…' : 'Run simulation'}
+              {b.submitting ? 'Starting…' : label}
             </Button>
           </Flex>
           {errors[FORM_ERROR] && (

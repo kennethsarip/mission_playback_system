@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import StatusBadge from 'components/StatusBadge';
 import { bodiesLabel, formatDrift, HIGH_DRIFT, isHighDrift } from 'history/format';
 import { useRunHistory } from 'hooks/useRunHistory';
-import { comparePath, Routes, runPath } from 'routes';
+import { comparePath, Routes, runPath, sweepPath } from 'routes';
 
 const COMPARED = 2;
 
@@ -98,6 +98,14 @@ export default function HistoryPage() {
                     <Link to={runPath(run.id)} aria-label={`Open run ${run.id.slice(0, 8)}`}>
                       Open
                     </Link>
+                    {run.sweep_id && (
+                      <>
+                        {' · '}
+                        <Link to={sweepPath(run.sweep_id)} aria-label={`Open sweep of run ${run.id.slice(0, 8)}`}>
+                          Sweep
+                        </Link>
+                      </>
+                    )}
                   </Table.Cell>
                   <Table.Cell>
                     <input

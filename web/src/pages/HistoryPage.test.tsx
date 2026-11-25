@@ -58,6 +58,7 @@ describe('HistoryPage', () => {
             <Route path="/runs" element={<HistoryPage />} />
             <Route path="/runs/:id" element={<p>playback</p>} />
             <Route path="/compare" element={<CompareProbe />} />
+            <Route path="/sweeps/:id" element={<p>sweep page</p>} />
             <Route path="/" element={<p>builder</p>} />
           </Routes>
         </MemoryRouter>
@@ -104,6 +105,15 @@ describe('HistoryPage', () => {
     expect(within(rows()[0]).getByText('high')).toBeInTheDocument();
     expect(within(rows()[1]).getByText('—')).toBeInTheDocument();
     expect(within(rows()[1]).queryByText('high')).not.toBeInTheDocument();
+  });
+
+  it('links a run that is part of a sweep to its sweep', async () => {
+    pages[''] = { items: [summary('in-sweep', { sweep_id: 'sweep-1' }), summary('alone')], next_cursor: null };
+    renderPage();
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(within(rows()[1]).queryByRole('link', { name: /sweep/i })).not.toBeInTheDocument();
+    fireEvent.click(within(rows()[0]).getByRole('link', { name: 'Open sweep of run in-sweep' }));
+    expect(await screen.findByText('sweep page')).toBeInTheDocument();
   });
 
   it('shows an empty state that leads to the builder', async () => {
