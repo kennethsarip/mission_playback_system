@@ -294,8 +294,9 @@ in a single run, across API → database → worker → simulator, and flamegrap
 Second, *production-grade containers*: no debug server, not running as root, small images.
 **Before → after:** two log lines → a full trace per run in Jaeger · "it's faster" → measured before/after with
 flamegraphs · debug server as root in ~1 GB images → gunicorn as a non-root user in slim images.
-**Files:** `app/telemetry.py`, `app/requirements.txt`, `app/simulator.py` (parser call only), `queries/src/main.rs`,
-`app/Dockerfile`, `web/Dockerfile`, `docker-compose.yml` (+ a dev override), `Makefile`, `files/perf/`.
+**Files:** `app/telemetry.py`, `app/requirements.txt`, `app/simulator.py`, `app/modsim.py`, `app/worker.py`,
+`app/api/runs.py`, `queries/src/main.rs`, `app/Dockerfile`, `web/Dockerfile`, `docker-compose.yml` (+ a dev override),
+`Makefile`, `files/perf/`.
 
 | ID | What we'll do, concretely | Done when | Status |
 |---|---|---|---|
@@ -304,6 +305,13 @@ flamegraphs · debug server as root in ~1 GB images → gunicorn as a non-root u
 | M6.3 | **Faster simulator start-up.** Today every query spawns the Rust binary separately (20 spawns for 2 bodies, growing with every body added). The binary gains a batch mode (JSON array of queries in → JSON array of results out), and Python sends all unique queries in one call and caches them. Binary path via `QUERY_PARSER_BIN` | Build time stays flat as the body count grows (§11) | ☐ |
 | M6.4 | **Flamegraphs, before and after.** `make profile` runs a fixed scenario under `py-spy` and saves an SVG flamegraph to `files/perf/`. It's run on the original code (commit `e221a6f`, in a temporary worktree) and on the current code | §11 rows + images ready for the README | ☐ |
 | M6.5 | **Production containers.** API already on gunicorn since M4.5 (no `--debug`); worker separate, healthchecks with `depends_on: service_healthy`. Images are multi-stage: Rust compiled in a builder, shipped on `python:3.12-slim` without compilers. A non-root `USER`. The web image serves a static build via unprivileged nginx. Hot-reload dev mode moves to a compose override (`make dev`) | `id -u` ≠ 0 in every container. Image sizes before/after in §11 | ☐ |
+| M6.6 | **Worker wakes on new runs.** `POST /runs` sends `NOTIFY runs_queued` in its insert transaction. The worker `LISTEN`s and claims at once instead of polling every 1 s, which is most of today's first-frame latency. The poll stays as a slow fallback for reclaimed runs and missed notifications | Queue wait (`created_at` → `started_at`) before/after in §11 | ☐ |
+| M6.7 | **Compile each agent's step at build time.** Today `step()` re-runs the dependency fixpoint every step and `find()` walks the query AST on every call. `Simulator.__init__` runs the fixpoint once to fix each agent's state-manager order (same deadlock error, now raised at build) and turns each query AST into a closure. Same scheduler semantics and query language | Frames bit-identical to before for every preset. Step cost before/after in §11 | ☐ |
+| M6.8 | **One snapshot read per round.** Bodies are in lockstep, so each round they all read the same universe, yet `simulate()` calls `read(t)` and merges N dicts for every agent, O(N²) per round. Read once per round when all agents share `t`, and per agent otherwise | Frames bit-identical. 8/32-body step cost before/after in §11 | ☐ |
+| M6.9 | **Timestep once per round.** Every body repeats the all-pairs free-fall minimum, so the dt costs O(N³) per round (32 bodies: 433 µs/step vs 215 µs for M4's numpy version). A `Clock` agent computes it once from the snapshot and bodies read `agent!(Clock).timeStep`. `agent!` reads the previous snapshot, so the clock produces the *next* round's dt. Not exposed as a body: §8 is updated first if any response changes | Lockstep + energy tests pass for 2/8/32 bodies. 32-body step cost before/after in §11 | ☐ |
+
+M6.6–M6.9 follow the rule "measure before optimising": each starts from an M6.4 profile. Any whose target is under 10% of
+the profiled time is dropped, with the reason noted here.
 
 **You verify:** `docker compose --profile obs up`, run something, open Jaeger at `localhost:16686`, and click
 through one run's trace. Open the two flamegraphs side by side.
