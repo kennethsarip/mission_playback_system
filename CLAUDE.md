@@ -249,7 +249,7 @@ branch `m<N>-<slug>`, and merges to `main` via a PR with green CI. Status: ☐ t
 
 | # | Milestone | Working result at the end | Depends on | Status |
 |---|---|---|---|---|
-| M5 | Live playback UI | **Headline feature works in the browser** | — | ☐ |
+| M5 | Live playback UI | **Headline feature works in the browser** | — | ◐ |
 | M6 | Prove performance & harden | Traces in Jaeger, before/after profiles, faster build, production-mode hardened containers | — | ☐ |
 | M7 | History, compare, sweeps | Browse past runs, overlay two, run a parameter sweep | M5 | ☐ |
 | M8 | Scale | Multiple workers benchmarked; kind cluster survives killed pods *(first to cut)* | M6 | ☐ |
@@ -280,7 +280,7 @@ timeline back, play at 0.25×–8×, or "follow live".
 
 | ID | What we'll do, concretely | Done when | Status |
 |---|---|---|---|
-| M5.1 | **Typed API client.** `web/src/api/types.ts` mirrors §8 exactly, and `client.ts` wraps every endpoint and turns errors into a typed `Problem`. Components never call `fetch` directly | Types match §8. Client unit-tested against mocked responses | ☐ |
+| M5.1 | **Typed API client.** `web/src/api/types.ts` mirrors §8 exactly, and `client.ts` wraps every endpoint and turns errors into a typed `Problem`. Components never call `fetch` directly | Types match §8. Client unit-tested against mocked responses | ✅ |
 | M5.2 | **Scenario builder** (`/`). A list of agents you can add, remove and rename (name checked live against the same rule as the server). Position/velocity x-y-z and mass inputs. Iterations and seed. A preset picker that fills the form from `/presets`. Submit → `POST /runs` → navigate to `/runs/<id>`. Server 422 errors appear next to the right field | 1–32 agents. Fully keyboard-usable | ☐ |
 | M5.3 | **`useRunStream(runId)` hook.** Opens an `EventSource`, ignores frames it has already seen (by `seq`), and appends to per-agent buffers held in refs, so thousands of frames don't trigger thousands of React re-renders. It exposes status and a cheap "data version" counter. The browser auto-reconnects with `Last-Event-ID` | Restarting the API mid-run causes no gap or duplicate | ☐ |
 | M5.4 | **`usePlaybackClock` hook.** One shared clock (current sim time, playing, speed, follow-live) advanced by `requestAnimationFrame`. Every chart reads the same cursor. Scrubbing to a time not yet buffered fetches that range from `/frames` | Pausing and scrubbing move all charts together | ☐ |
