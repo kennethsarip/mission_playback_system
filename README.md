@@ -21,8 +21,8 @@ containers, and a clustered deployment. ⏳
 cp .env.example .env
 docker compose up --build        # web http://localhost:3030 · api http://localhost:8000
 ```
-This starts Postgres, applies migrations, then the API and one worker. Submit a run with `POST /runs` and follow it
-with `GET /runs/<id>`. Add workers with `docker compose up --scale worker=3`.
+This starts Postgres, applies migrations, then the API and one worker. Submit a run with `POST /runs` (or pick one from
+`GET /presets`) and watch it live with `curl -N localhost:8000/runs/<id>/stream`. Add workers with `docker compose up --scale worker=3`.
 ⏳ Observability (`--profile obs`), scaling workers, and kind/Kustomize instructions.
 
 ## What changed and why
@@ -37,7 +37,12 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
   - Runs are byte-for-byte reproducible.
   - Tests check conservation of energy and momentum, a stable orbit shape and determinism.
   - Two latent bugs fixed: a magic `t - 0.001` lookup that breaks with small steps, and a grammar typo that accepted `_` in names.
-- **After (performance):** ⏳ store indexing and query-parse caching.
+- **After (N bodies):** any scenario of 1–32 bodies, each attracted by all the others. The step size is the
+  shortest free-fall time over every pair, so all bodies stay in lockstep. A three-body figure-8 returns to its
+  starting shape after one period. Presets: Earth–Moon, the figure-8, and the inner solar system.
+- **After (performance):** 5,000 iterations take **0.155 s instead of 3.5 s** (22.8×), growing linearly instead of
+  quadratically. The store now binary-searches instead of scanning every record, and the physics uses plain floats
+  (numpy's per-call overhead dominated with 3-vectors). ⏳ Query-parse caching (M6).
 - **Why it matters:** a live playback of wrong physics is worse than no playback.
 
 ### Data & background jobs
@@ -50,7 +55,13 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
     run twice. A killed worker's run is detected by its stale heartbeat and finished by another worker. Stopping a
     worker lets it finish its current run first.
   - Every request error comes back as JSON naming the bad field, e.g. `scenario.agents.Moon.mass`.
-  - ⏳ Live streaming of frames as they're computed (M4).
+  - Frames are written in batches **while the run computes** and pushed to the browser over Server-Sent Events.
+    First data arrives in under a second. A dropped connection resumes exactly where it left off
+    (`Last-Event-ID`), with no gaps or duplicates.
+  - A long run never sits in memory: the simulator forgets steps no body can read any more, and the worker
+    flushes every 100 steps.
+  - Runs can be cancelled (partial results are kept). Past runs can be paged by time range and thinned for
+    long runs (`GET /runs/{id}/frames`).
 - **Why it matters:** runs survive restarts, scale across workers, and can be queried by time range.
 
 ### Platform: CI, observability, security, deployment
@@ -80,13 +91,13 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
 ## Results
 | Metric | Before (upstream) | After |
 |---|---|---|
-| Simulate 500 / 2000 / 5000 iterations | 0.03 / 0.31 / 1.78 s (quadratic) | ⏳ |
+| Simulate 500 / 2000 / 5000 iterations | 0.03 / 0.31 / 1.78 s (quadratic; 3.53 s at 5000 with M2's correct physics) | **0.016 / 0.063 / 0.155 s** (linear) |
 | Simulation build (query parsing) | ~0.09 s warm, 20 subprocess spawns for 2 bodies (one per query) | ⏳ |
 | Earth–Moon separation over 17 orbits (a stable ellipse is 61–67) | 0.98 – 142 | **61.07 – 66.59** |
 | Max energy error over 17 orbits | 8.7 % | **0.00087 %** |
 | Time to submit a run (API response) | 0.18–0.28 s for 500 iterations, blocking until done | **0.007–0.018 s** for 5,000 (queued for a worker) |
-| Time until first data visible in the UI | after the whole run | ⏳ |
-| Automated tests, each proven to fail when its behavior breaks | 4 pytest + 1 cargo (doctests) | **126** (108 pytest, 9 cargo, 9 vitest) |
+| Time until first data reaches a client | after the whole run | **0.44–0.95 s** (streamed; UI in M5) |
+| Automated tests, each proven to fail when its behavior breaks | 4 pytest + 1 cargo (doctests) | **219** (201 pytest, 9 cargo, 9 vitest) |
 | Known-vulnerable dependencies (`npm audit`, `pip-audit`, `cargo audit`) | 24 npm (2 critical, 14 high) + 3 Python | **0** |
 
 Every number links back to a command in [`BUILT_HISTORY.md`](BUILT_HISTORY.md) (completed milestones) or [`CLAUDE.md`](CLAUDE.md) §11 (original-code baseline).
