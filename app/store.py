@@ -1,6 +1,5 @@
 # DATA STRUCTURE
 
-import doctest
 from bisect import bisect_left, bisect_right
 
 
@@ -133,4 +132,8 @@ class QRangeStore:
 
 
 if __name__ == "__main__":
+    # Imported here, not at the top: doctest pulls in pdb and friends, which every process that
+    # imports the store (API, worker) would otherwise pay for at start-up.
+    import doctest
+
     doctest.testmod()

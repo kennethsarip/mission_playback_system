@@ -1,7 +1,7 @@
 # Production: the app is built once and served as static files by unprivileged nginx (no Node at
 # runtime, no root). `make dev` uses the `dev` stage instead: the Vite dev server with hot reload.
 
-FROM node:20-bookworm-slim AS deps
+FROM node:24-bookworm-slim AS deps
 WORKDIR /web
 COPY package.json package-lock.json ./
 RUN npm ci
