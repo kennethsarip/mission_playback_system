@@ -47,6 +47,10 @@ class RunLost(Exception):
     """This worker no longer owns the run (it was reclaimed); stop and discard."""
 
 
+class RunCancelled(Exception):
+    """The run was cancelled by a user; it is already marked cancelled. Stop simulating."""
+
+
 @dataclass(frozen=True)
 class ClaimedRun:
     id: uuid.UUID
@@ -200,6 +204,7 @@ class Worker:
         cause a false reclaim.
         """
         give_up = Run.attempts >= self.max_attempts
+        cancelled = Run.cancel_requested.is_(True)
         stale_before = func.now() - func.make_interval(0, 0, 0, 0, 0, 0, self.stale_after_seconds)
         with self.engine.begin() as conn:
             rows = conn.execute(
@@ -207,17 +212,18 @@ class Worker:
                 .where(Run.status == RunStatus.RUNNING, Run.heartbeat_at < stale_before)
                 .values(
                     status=case(
+                        (cancelled, cast(RunStatus.CANCELLED.value, run_status)),
                         (give_up, cast(RunStatus.FAILED.value, run_status)),
                         else_=cast(RunStatus.QUEUED.value, run_status),
                     ),
                     error=case(
                         (
-                            give_up,
+                            give_up & ~cancelled,
                             f"worker stopped responding {self.max_attempts} times; giving up",
                         ),
                         else_=Run.error,
                     ),
-                    finished_at=case((give_up, func.now()), else_=None),
+                    finished_at=case((give_up | cancelled, func.now()), else_=None),
                     started_at=None,
                     worker_id=None,
                     heartbeat_at=None,
@@ -274,11 +280,14 @@ class Worker:
         transaction, only while this worker owns the run.
 
         The run row is locked first, so a concurrent reclaim either happens before (we see we
-        lost the run and raise RunLost) or waits until this batch is in.
+        lost the run and raise RunLost) or waits until this batch is in. A cancel request seen
+        here keeps this batch, marks the run cancelled and raises RunCancelled. A final status
+        wins over a cancel that arrived after the last step: the run did finish.
         """
+        stop = False
         with self.engine.begin() as conn:
             owned = conn.execute(
-                select(Run.id)
+                select(Run.cancel_requested)
                 .where(
                     Run.id == run_id,
                     Run.worker_id == self.worker_id,
@@ -290,6 +299,8 @@ class Worker:
                 raise RunLost(run_id)
             if frames:
                 conn.execute(insert(Frame), [{"run_id": run_id, **f} for f in frames])
+            if status is None and owned.cancel_requested:
+                status, stop = RunStatus.CANCELLED, True
             if status is not None:
                 conn.execute(
                     update(Run)
@@ -297,6 +308,8 @@ class Worker:
                     .values(status=status, error=error, finished_at=func.now())
                 )
             notify(conn, run_id, status.value if status else str(frames[-1]["seq"]))
+        if stop:
+            raise RunCancelled(run_id)
 
     def execute(self, run: ClaimedRun) -> None:
         log.info("run %s: started (%d iterations)", run.id, run.iterations)
@@ -312,6 +325,8 @@ class Worker:
                 simulate(run.scenario, run.iterations, on_frame)
                 self._commit(run.id, buffer.take(), RunStatus.SUCCEEDED)
                 log.info("run %s: succeeded", run.id)
+            except RunCancelled:
+                log.info("run %s: cancelled", run.id)
             except RunLost:
                 log.warning("run %s was reclaimed by another worker; stopped", run.id)
             except Exception as err:

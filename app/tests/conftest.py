@@ -72,7 +72,9 @@ def engine(migrated_engine: Engine) -> Iterator[Engine]:
 def app(pg_url: str, engine: Engine) -> Flask:
     """The API wired to the throwaway database (emptied after each test by `engine`)."""
     flask_app = create_app(pg_url)
-    flask_app.config.update(TESTING=True)
+    # Idle SSE streams wake every 50 ms in tests, so a stream that never ends fails fast instead
+    # of waiting 15 s per keepalive.
+    flask_app.config.update(TESTING=True, SSE_KEEPALIVE_SECONDS=0.05)
     return flask_app
 
 

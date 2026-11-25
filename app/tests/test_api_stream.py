@@ -18,14 +18,14 @@ AGENTS = len(DEFAULT_SCENARIO)
 BATCH = 2  # steps per batch, in the worker and in the stream
 
 
-# A broken stream must fail the test, not hang it: idle streams wake every 50 ms, and a reader
-# gives up after this many events without the stream ending.
-MAX_EVENTS = 2000
+# A broken stream must fail the test, not hang it: idle streams wake every 50 ms in tests (see
+# conftest), and a reader gives up after this many events without the stream ending.
+MAX_EVENTS = 400
 
 
 @pytest.fixture
 def app(app):
-    app.config.update(FRAME_BATCH_SIZE=BATCH, SSE_KEEPALIVE_SECONDS=0.05)
+    app.config.update(FRAME_BATCH_SIZE=BATCH)
     return app
 
 
@@ -200,3 +200,18 @@ def test_a_malformed_last_event_id_is_400(client, engine, bad):
 
 def test_an_unknown_run_is_404(client):
     assert client.get(f"/runs/{uuid.uuid4()}/stream").status_code == 404
+
+
+def test_new_batches_wake_the_stream_without_polling(app, client, engine):
+    """With a 60 s keepalive, only the worker's NOTIFYs can deliver the run within the deadline."""
+    app.config.update(SSE_KEEPALIVE_SECONDS=60)
+    run_id = queue_run(engine, iterations=20)
+    reader = open_stream(client, run_id)
+    assert reader.next() == (None, "status", {"status": "queued"})
+    events = []
+    watcher = threading.Thread(target=lambda: events.extend(reader.until_end()), daemon=True)
+    watcher.start()
+    run_to_completion(engine)
+    watcher.join(timeout=10)
+    assert not watcher.is_alive(), "the stream wasn't woken by the worker's notifications"
+    assert frame_seqs(events) == list(range(AGENTS * 21))

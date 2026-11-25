@@ -113,7 +113,10 @@ app/                    Python backend
   query_tutorial.md     Upstream tutorial for the query language
   tests/                pytest suite (conftest: throwaway Postgres DB per session, emptied per test; Flask client)
   pyproject.toml        ruff + pytest config · requirements-dev.txt: pytest, ruff, pip-audit
-  (planned) presets.py stats.py telemetry.py
+  presets.py            Earth–Moon, figure-8, inner solar system (served by GET /presets)
+  settings.py           env settings shared by API and worker (FRAME_BATCH_SIZE)
+  gunicorn.conf.py      API server: gthread workers (each SSE stream holds a thread)
+  (planned) stats.py telemetry.py
 queries/                Rust query parser: LALRPOP grammar → JSON AST on stdout
 web/src/                React app. config.ts holds API_URL from VITE_API_URL
   (planned) api/ hooks/ components/ pages/
@@ -285,7 +288,7 @@ iterations 1.78 s, slowing quadratically → ≥ 10× faster, growing linearly �
 | M4.3 | **Any number of bodies.** Generalise M2's `body_state_managers(other)` to `body_state_managers(others)`, generating each body's queries for every other body X (`agent!(X).position`, `.velocity`, `.mass`), and build `sim_graph` from the scenario's agents instead of the fixed `agents` dict. `propagate_velocity` sums gravity from all of them at the half-step positions. The timestep becomes the minimum free-fall time over **all** pairs, so every body still computes the same dt and stays in lockstep | A 3-body figure-8 runs and keeps its shape. Energy test passes for 3 and 8 bodies | ✅ |
 | M4.4 | **Save steps as they happen.** The worker's `on_frame` buffers steps and every 100 does one `INSERT` of the batch plus `NOTIFY run_<id>` in the same transaction. Each frame gets a run-wide sequence number `seq`. `GET /runs/{id}/frames?from_t&to_t&agent&stride` returns a time range, thinned by `stride` for long runs, paginated | A 5000-step run never sits fully in worker memory. EXPLAIN shows an index used. A requeued run's partial frames are deleted | ✅ |
 | M4.5 | **Stream to listeners (SSE).** `GET /runs/{id}/stream` first replays stored frames after the client's `Last-Event-ID`, then `LISTEN`s for new-frame notifications and pushes each batch as an SSE event (`id: <seq>`). It sends `: keepalive` every 15 s and a final `done`/`error`. A disconnected client reconnects and resumes exactly where it left off. The API moves to gunicorn with threaded workers, since each open stream holds a thread (hardening stays in M6.5) | A test disconnects mid-run, reconnects with `Last-Event-ID`, and sees no gaps or duplicates | ✅ |
-| M4.6 | **Presets + cancel.** `GET /presets` serves ready-made scenarios: Earth–Moon (`DEFAULT_SCENARIO`), the 3-body figure-8 (published initial conditions), and a small inner solar system. `POST /runs/{id}/cancel` sets a flag the worker checks between batches; partial frames are kept | Presets match §8. A cancelled run stops within one batch with status `cancelled` | ☐ |
+| M4.6 | **Presets + cancel.** `GET /presets` serves ready-made scenarios: Earth–Moon (`DEFAULT_SCENARIO`), the 3-body figure-8 (published initial conditions), and a small inner solar system. `POST /runs/{id}/cancel` sets a flag the worker checks between batches; partial frames are kept | Presets match §8. A cancelled run stops within one batch with status `cancelled` | ✅ |
 
 **You verify:** start a long run, then `curl -N localhost:8000/runs/<id>/stream` and watch frames scroll by live.
 Ctrl-C and re-run with `-H 'Last-Event-ID: <n>'`: it continues from frame n.
