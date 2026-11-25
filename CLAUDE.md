@@ -303,7 +303,7 @@ flamegraphs · debug server as root in ~1 GB images → gunicorn as a non-root u
 | M6.6 | **Worker wakes on new runs.** `POST /runs` sends `NOTIFY runs_queued` in its insert transaction. The worker `LISTEN`s and claims at once instead of polling every 1 s, which is most of today's first-frame latency. The poll stays as a slow fallback for reclaimed runs and missed notifications | Queue wait (`created_at` → `started_at`) before/after in §11 | ☐ |
 | M6.7 | **Compile each agent's step at build time.** Today `step()` re-runs the dependency fixpoint every step and `find()` walks the query AST on every call. `Simulator.__init__` runs the fixpoint once to fix each agent's state-manager order (same deadlock error, now raised at build) and turns each query AST into a closure. Same scheduler semantics and query language | Frames bit-identical to before for every preset. Step cost before/after in §11 | ✅ |
 | M6.8 | **One snapshot read per round.** Bodies are in lockstep, so each round they all read the same universe, yet `simulate()` calls `read(t)` and merges N dicts for every agent, O(N²) per round. Read once per round when all agents share `t`, and per agent otherwise | Frames bit-identical. 8/32-body step cost before/after in §11 | ✅ |
-| M6.9 | **Timestep once per round.** Every body repeats the all-pairs free-fall minimum, so the dt costs O(N³) per round (32 bodies: 433 µs/step vs 215 µs for M4's numpy version). A `Clock` agent computes it once from the snapshot and bodies read `agent!(Clock).timeStep`. `agent!` reads the previous snapshot, so the clock produces the *next* round's dt. Not exposed as a body: §8 is updated first if any response changes | Lockstep + energy tests pass for 2/8/32 bodies. 32-body step cost before/after in §11 | ☐ |
+| M6.9 | **Timestep once per round.** Every body repeats the all-pairs free-fall minimum, so the dt costs O(N³) per round (32 bodies: 433 µs/step vs 215 µs for M4's numpy version). A `Clock` agent computes it once from the snapshot and bodies read `agent!(Clock).timeStep`. `agent!` reads the previous snapshot, so the clock produces the *next* round's dt. Not exposed as a body: §8 is updated first if any response changes | Lockstep + energy tests pass for 2/8/32 bodies. 32-body step cost before/after in §11 | ✗ dropped |
 
 M6.6–M6.9 follow the rule "measure before optimising": each starts from an M6.4 profile. Any whose target is under 10% of
 the profiled time is dropped, with the reason noted here.
@@ -313,6 +313,14 @@ M6.7's interpretive overhead (`find` + `run_sm` + `step` + `put`) is ~55% / ~15%
 M6.9's `timestep_manager` is 6.9% / 62.6%; a Clock adds one agent step per round, so 2-body runs must not regress.
 M6.6 targets queue wait, not CPU. Also seen: `store.py` imports `doctest` at module level, about half of a short
 process's start-up (once per process, not per run).
+
+**M6.9 dropped (developer's call, 2026-11-24).** A Clock in lockstep can't deliver a fresh dt: `agent!` reads only
+steps that start before the reader's t, so bodies would get the previous round's dt (changes the physics), unless the
+Clock lives at step midpoints (t + dt/2, with per-agent initial-state storage). Either way 2-body runs would get
+~30–40% slower (a third agent step per round). The better design found: bodies consume the absolute queries
+`(agent!(A), agent!(B), …)` so every body's `timestep_manager` has identical inputs, and the engine computes such a
+snapshot-only manager once per round, bit-identical and with no API change. It's the future work if 32-body runs matter
+(timestep = 63% of a 32-body run).
 
 **You verify:** `docker compose --profile obs up`, run something, open Jaeger at `localhost:16686`, and click
 through one run's trace. Open the two flamegraphs side by side.
