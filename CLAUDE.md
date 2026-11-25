@@ -274,45 +274,23 @@ then sends `done`. Clients dedupe by `seq`.
 ## 10. Build plan
 
 Completed milestones are moved out of this section into [`BUILT_HISTORY.md`](BUILT_HISTORY.md) when they merge
-(M0–M6 and T1 so far). What remains is below. Each milestone ends with something that works end-to-end, is built on
+(M0–M7 and T1 so far). What remains is below. Each milestone ends with something that works end-to-end, is built on
 branch `m<N>-<slug>`, and merges to `main` via a PR with green CI. Status: ☐ todo · ◐ in progress · ✅ done.
 
 | # | Milestone | Working result at the end | Depends on | Status |
 |---|---|---|---|---|
-| M7 | History, compare, sweeps | Browse past runs, overlay two, run a parameter sweep | M5 | ☐ |
 | M8 | Scale | Multiple workers benchmarked; kind cluster survives killed pods *(first to cut)* | M6 | ☐ |
 | M9 | Ship | Polish, a11y, legacy removed, README write-up, video, zip | all | ☐ |
 
-**What can run in parallel** (two worktrees, §12): only pairs that touch **disjoint files** and meet at a
-stable interface.
+**What can run in parallel:** nothing left. M8 and M9 both touch the README and M9 polishes M8's output, so they
+run in order.
 
-| Pair | Why it's safe | Meeting point | Merge first |
-|---|---|---|---|
-| **M7 ∥ M8** | M7 is sweeps/stats + new pages. M8 is `infra/**` + benchmark scripts | Sweeps API (M7.2) feeds M8's benchmark, so M8.1 runs last | M7 |
+The API contract (§8) is frozen as of M7 (which added `stats` to `RunSummary`, sweeps and the sweep stream).
 
-The API contract (§8) is frozen as of M4; M7 builds on it.
-
-**Cut order if behind:** M8.2 kind → M7.5 sweep UI → M7.4 compare → M7.1 stats.
-**Never cut:** nothing left: M3–M6 are done.
+**Cut order if behind:** M8.2 kind → M8.1 benchmark.
+**Never cut:** nothing left: M3–M7 are done.
 
 ---
-
-### M7 — History, compare, sweeps
-**In plain terms:** turns single runs into analysis. A history page lists past runs with a quality score. You can
-put two runs side by side on one clock, or launch a *sweep*: the same scenario run several times with one parameter
-varied (e.g. the Moon's starting speed), with the results compared. This is a small step toward Sedaro's
-"studies".
-**Files:** `app/stats.py`, `app/worker.py`, `app/api/sweeps.py`, `web/src/pages/` (history, compare, sweep).
-
-| ID | What we'll do, concretely | Done when | Status |
-|---|---|---|---|
-| M7.1 | **Run quality stats.** A pure function computes energy drift (total energy at start vs end, a numerical-accuracy score) and the closest approach between any two bodies. The worker accumulates it while streaming, so it never reloads the run, and stores it on the run | Tested against a 2-body case with a known answer | ✅ |
-| M7.2 | **Sweeps API.** `POST /sweeps` takes a base scenario, a parameter path such as `agents.Moon.velocity.y`, and 2–20 values, and creates one run per value in a single transaction (all or nothing). `GET /sweeps/{id}` returns them | An unknown parameter path → 422, and no runs are created | ✅ |
-| M7.3 | **History page** (`/runs`). A paginated table: status, bodies, created, iterations, energy drift, link to playback | Empty, loading and error states all handled | ✅ |
-| M7.4 | **Compare** (`/compare?a=…&b=…`). Two streams driven by one playback clock, trajectories overlaid in different styles | The two runs stay in sync while scrubbing | ✅ |
-| M7.5 | **Sweep UI.** Pick a parameter from the scenario's fields, enter values (or a start/stop/count helper), launch, then see small trajectory thumbnails per value plus a chart of a stat vs the parameter | Works on a 5-value sweep | ✅ |
-
-**You verify:** sweep the Moon's starting speed over 5 values, open the history, compare the two extremes.
 
 ### M8 — Scale *(first to cut)*
 **In plain terms:** shows the worker design really scales and survives failures. First, a benchmark: the same
@@ -354,15 +332,12 @@ Append rows; never edit old ones. The rows below are the original code's baselin
 | 2026-11-24 | `e221a6f` | Python vulnerabilities | `cd app && uvx --python 3.12 pip-audit -r requirements.txt` | 3 (flask-cors 5.0.1 → 6.0.0) |
 | 2026-11-25 | `780f31a` | M8.0 starting point: 51 batches × 200 frames (one 5,000-step 2-body run), 3 rounds | prototype script in the chore PR description, throwaway DB on the dev Postgres | SQLAlchemy batched `INSERT` 585 / 710 / 800 ms · `COPY` 502 / 538 / 644 ms · `INSERT` + `synchronous_commit = off` 656 / 760 / 910 ms (noisy; no clear commit-latency cost) |
 | 2026-11-25 | `780f31a` | `import store` time, best of 5 (warm) | `python -c "import time;t=time.perf_counter();import store;…"` | 14.0 ms (doctest imported at module level) → **0.6 ms** |
-| 2026-11-25 | M7.1 (on `780f31a`) | cost of accumulating run stats per step: best of 5, `simulate()` with a no-op `on_frame` vs `RunStats.add` | `cd app && uv run …` loop over `worker.simulate`, DEFAULT_SCENARIO × 5000 and `bench.ring_scenario(32)` × 500 | 2 bodies 0.067 → 0.080 s (+19 %, 13 ms) · 32 bodies 1.754 → 1.869 s (+6.5 %) |
-| 2026-11-25 | M7.1 | known-answer check: Kepler ellipse e = 0.5 from apoapsis r = 1, 400 steps (~1.2 orbits) | `pytest tests/test_stats.py` | closest approach = r_p = 1/3 within 0.1 %, at T/2 within 1 %; energy drift < 1e-4 |
-| 2026-11-25 | M7.5 | "You verify" on the compose stack (1 worker): Earth–Moon, Moon `velocity.y` × {0.8 … 1.2} of 0.13, 2000 iterations | `make up`, then `POST /sweeps` and read `GET /sweeps/{id}/stream` to `done` | 5 runs succeeded in 2.1 s, 9 `runs` events on one connection; drift 7.0e-6 … 5.6e-5; closest approach 30.9 (vy 0.104) → 61.1 (vy ≥ 0.13, the start) |
 
 ## 12. Working process
 
 - **Sequential by default.** One milestone at a time, on branch `m<N>-<slug>` off `main`. Commit per task. At the end:
   push, open a PR on `origin`, wait for CI green (M1+), merge to `main`, then start the next milestone from `main`.
-- **Parallel only for the pairs in §10's parallel table** (M7 ∥ M8), and only when the developer
+- **Parallel only for the pairs in §10's parallel table** (none remain after M7), and only when the developer
   chooses to. Create a second worktree with `scripts/worktree.sh <slot 1-4> <branch>` (it sets unique ports and a
   compose project name in that worktree's `.env`). Open it in its own VS Code window and run `claude` there. Each side
   edits only the files listed for its milestone. Merge the earlier-numbered one first, then rebase the other.

@@ -48,6 +48,51 @@ PR already says.
 
 # Milestones
 
+## M7 — History, compare, sweeps
+**Merged:** 2026-11-25 · **PR:** [#19](https://github.com/kennethsarip/sedaro-nano/pull/19)
+
+Runs could only be watched one at a time, by URL, with no measure of their quality. Now each run carries quality
+stats, past runs are browsable, any two play on one clock, and a sweep varies one parameter across 2–20 runs.
+
+### What changed
+- **M7.1 Run quality stats:** pure `app/stats.py` accumulates energy drift and closest approach per step. The worker
+  feeds it while streaming (never reloading the run) and stores the result in the transaction that ends the run:
+  on success, and on cancel over the frames kept. A failed run's stats stay null. Only complete lockstep rounds are
+  measured, because pairing states mid-round would report distances that never existed.
+- **M7.2 Sweeps API:** `POST /sweeps` validates every derived scenario, then inserts the sweep, its runs and one
+  `runs_queued` NOTIFY in one transaction. The sweepable fields are derived from the `AgentInit` model.
+- **M7.3 History page** `/runs`: keyset-paged (a stack of visited cursors gives "Newer"), with drift above 1e-3
+  flagged. It refreshes only on request: no polling.
+- **M7.4 Compare** `/compare?a&b`: `useRunPlayback` is split into `useRunSource` + `useRunCursor`, so two runs share
+  one clock by *time*, not step number. The pure `mergeTimelines` plays at the finer run's pace. B draws dashed over A.
+- **M7.5 Sweep UI:** a sweep option in the builder (range or list), plus `/sweeps/:id` with SVG thumbnails, stat-vs-value
+  charts and "Compare extremes". It is kept live by a new `GET /sweeps/{id}/stream`.
+
+### Found along the way
+- One SSE stream per run can't serve a 20-run sweep: browsers allow ~6 HTTP/1.1 connections per host, and timer
+  polling is ruled out. Hence a sweep-level stream that LISTENs on every run's channel and sends only status changes.
+- Contract changes (§8, before the code): `stats` moved into `RunSummary`, so a list doesn't need one GET per row.
+  `closest_approach` is nullable (a single body has no pair).
+- A sweep's runs share one `created_at`, so value order comes from each run's own scenario, not insert order.
+- Mutation checks found three tests that couldn't fail. (1) A retried-run stats test was dropped, because no code
+  change could break it. (2) The tests' 50 ms keepalive re-read hid a broken LISTEN, so a long-keepalive test was
+  added. (3) The "two at most" cap in the history's `toggle` was unreachable behind disabled checkboxes, so it was
+  removed.
+- A flaky sweep-page test (1 in ~4 full runs): it emitted before the stream's effect ran, and an effect still
+  pending could outlive `unstubAllGlobals`. Fixed by waiting for the stream and unmounting before unstubbing.
+
+### Evidence
+| Date | Metric | Command | Before | After |
+|---|---|---|---|---|
+| 2026-11-25 | cost of accumulating run stats per step: best of 5, `simulate()` with a no-op `on_frame` vs `RunStats.add` (M7.1 (on `780f31a`)) | `cd app && uv run …` loop over `worker.simulate`, DEFAULT_SCENARIO × 5000 and `bench.ring_scenario(32)` × 500 | — | 2 bodies 0.067 → 0.080 s (+19 %, 13 ms) · 32 bodies 1.754 → 1.869 s (+6.5 %) |
+| 2026-11-25 | known-answer check: Kepler ellipse e = 0.5 from apoapsis r = 1, 400 steps (~1.2 orbits) (M7.1) | `pytest tests/test_stats.py` | — | closest approach = r_p = 1/3 within 0.1 %, at T/2 within 1 %; energy drift < 1e-4 |
+| 2026-11-25 | "You verify" on the compose stack (1 worker): Earth–Moon, Moon `velocity.y` × {0.8 … 1.2} of 0.13, 2000 iterations (M7.5) | `make up`, then `POST /sweeps` and read `GET /sweeps/{id}/stream` to `done` | — | 5 runs succeeded in 2.1 s, 9 `runs` events on one connection; drift 7.0e-6 … 5.6e-5; closest approach 30.9 (vy 0.104) → 61.1 (vy ≥ 0.13, the start) |
+
+**Re-verify:** `make check`, then the "You verify" flow: `make up`, sweep the Moon's `velocity.y` over 5 values in the
+builder, open `/runs`, and "Compare extremes" on the sweep page.
+
+---
+
 ## M6 — Prove performance & harden
 **Merged:** 2026-11-25 · **PR:** [#18](https://github.com/kennethsarip/sedaro-nano/pull/18)
 
