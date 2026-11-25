@@ -91,13 +91,15 @@ class Frame(Base):
     """One agent's state for one committed step. `seq` is run-wide and becomes the SSE event id."""
 
     __tablename__ = "frames"
-    __table_args__ = (Index("ix_frames_run_id_t_start", "run_id", "t_start"),)
+    # Time-range reads filter on t_end, the time of the state.
+    __table_args__ = (Index("ix_frames_run_id_t_end", "run_id", "t_end"),)
 
     run_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True
     )
-    agent_id: Mapped[str] = mapped_column(Text, primary_key=True)
     seq: Mapped[int] = mapped_column(Integer, primary_key=True)
+    agent_id: Mapped[str] = mapped_column(Text)
+    step: Mapped[int] = mapped_column(Integer)  # this agent's step number; 0 = initial state
     t_start: Mapped[float] = mapped_column(Float)
     t_end: Mapped[float] = mapped_column(Float)
     state: Mapped[dict[str, Any]] = mapped_column(JSONB)

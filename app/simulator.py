@@ -50,11 +50,21 @@ class Simulator:
         init (dict): The initial state of the universe.
         agents (dict): State managers per agent ID. Defaults to a gravitating body for every agent
             in `init`.
+        keep_history (bool): Keep every step in `store` (default). False drops steps that no agent
+            can read any more, so memory stays constant however long the run: for callers that
+            consume steps through `on_frame` instead of reading the store afterwards.
     """
 
-    def __init__(self, store: QRangeStore, init: dict, agents: dict | None = None):
+    def __init__(
+        self,
+        store: QRangeStore,
+        init: dict,
+        agents: dict | None = None,
+        keep_history: bool = True,
+    ):
         # NOTE: Creating a Simulator object does all the simulation "building"
         self.store = store
+        self.keep_history = keep_history
         store[-999999999, 0] = init
         self.init = init
         self.times = {agentId: state["time"] for agentId, state in init.items()}
@@ -193,3 +203,6 @@ class Simulator:
                     self.times[agentId] = t_next
                     if on_frame is not None:
                         on_frame(t, t_next, newState)
+            if not self.keep_history:
+                # Every agent reads the universe at its own time or later from now on.
+                self.store.discard_ended_before(min(self.times.values()))

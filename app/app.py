@@ -6,7 +6,7 @@ import os
 from flask import Flask
 from flask_cors import CORS
 
-from api import close_db_session, health, legacy, runs
+from api import close_db_session, frames, health, legacy, runs
 from api.errors import register_error_handlers
 from db import make_engine, make_session_factory
 
@@ -27,6 +27,6 @@ def create_app(database_url: str | None = None) -> Flask:
     app.teardown_appcontext(close_db_session)
 
     register_error_handlers(app)
-    for blueprint in (health.bp, runs.bp, legacy.bp):
+    for blueprint in (health.bp, runs.bp, frames.bp, legacy.bp):
         app.register_blueprint(blueprint)
     return app

@@ -5,7 +5,12 @@ The `runs` table is the queue. A worker claims the oldest queued run with
 each other. While it executes, a background thread refreshes `heartbeat_at`. If a worker dies, its
 heartbeat goes stale and any worker puts the run back in the queue (or fails it after
 MAX_ATTEMPTS). Only the worker that owns a run (`worker_id`) can finish it, so a worker that lost
-its run to a reclaim discards its results instead of overwriting the new owner's.
+its its run to a reclaim discards its results instead of overwriting the new owner's.
+
+Frames stream out while the run computes: every FRAME_BATCH_SIZE steps the worker inserts the
+batch and NOTIFYs the run's channel in one transaction, checking it still owns the run. A requeued
+run's partial frames are deleted; the retry recomputes identical ones (the simulator is
+deterministic).
 """
 
 import logging
@@ -19,13 +24,14 @@ from dataclasses import dataclass
 from types import FrameType
 from typing import Any
 
-from sqlalchemy import Engine, case, cast, func, insert, select, update
+from sqlalchemy import Engine, case, cast, delete, func, insert, select, update
 from sqlalchemy.exc import SQLAlchemyError
 
 from db import make_engine
 from db.models import Frame, Run, RunStatus, run_status
+from db.notify import notify
 from modsim import initial_state
-from simulator import Simulator
+from simulator import OnFrame, Simulator
 from store import QRangeStore
 
 log = logging.getLogger("worker")
@@ -34,6 +40,11 @@ HEARTBEAT_SECONDS = 5.0
 STALE_AFTER_SECONDS = 30.0
 MAX_ATTEMPTS = 3
 POLL_SECONDS = 1.0
+FRAME_BATCH_SIZE = 100  # steps per batch (each step = one frame per agent)
+
+
+class RunLost(Exception):
+    """This worker no longer owns the run (it was reclaimed); stop and discard."""
 
 
 @dataclass(frozen=True)
@@ -44,33 +55,56 @@ class ClaimedRun:
     seed: int
 
 
-def store_to_frames(entries: list[tuple[float, float, dict]]) -> list[dict[str, Any]]:
-    """Flatten simulator store entries into frame rows: one per agent per step, numbered run-wide.
+class FrameBuffer:
+    """Numbers frames run-wide and groups them into batches. Pure: no I/O.
 
-    The first entry is the initial state, which the simulator files under a sentinel range
-    (-999999999, t0). It becomes a point frame at t0 (t_start = t_end) so playback starts at t0.
+    Starts with the initial state as step 0 of every agent: a point frame at t0
+    (t_start = t_end), so playback starts at t0. Each later frame covers one committed step
+    [t_start, t_end) and holds the agent's state at t_end.
     """
-    frames = []
-    for index, (t_start, t_end, state) in enumerate(entries):
-        start = t_end if index == 0 else t_start
+
+    def __init__(self, init: dict[str, dict], batch_steps: int):
+        self._batch_frames = batch_steps * len(init)
+        self._seq = 0
+        self._steps = dict.fromkeys(init, 0)
+        self._pending: list[dict[str, Any]] = []
+        for agent_id in sorted(init):
+            t0 = init[agent_id]["time"]
+            self._append(agent_id, 0, t0, t0, init[agent_id])
+
+    def _append(self, agent_id: str, step: int, t_start: float, t_end: float, state: dict) -> None:
+        self._pending.append(
+            {
+                "seq": self._seq,
+                "agent_id": agent_id,
+                "step": step,
+                "t_start": t_start,
+                "t_end": t_end,
+                "state": state,
+            }
+        )
+        self._seq += 1
+
+    def add(self, t_start: float, t_end: float, state: dict[str, dict]) -> None:
         for agent_id in sorted(state):
-            frames.append(
-                {
-                    "seq": len(frames),
-                    "agent_id": agent_id,
-                    "t_start": start,
-                    "t_end": t_end,
-                    "state": state[agent_id],
-                }
-            )
-    return frames
+            self._steps[agent_id] += 1
+            self._append(agent_id, self._steps[agent_id], t_start, t_end, state[agent_id])
+
+    def full(self) -> bool:
+        return len(self._pending) >= self._batch_frames
+
+    def take(self) -> list[dict[str, Any]]:
+        frames, self._pending = self._pending, []
+        return frames
 
 
-def simulate_frames(scenario: dict[str, Any], iterations: int) -> list[dict[str, Any]]:
-    """Run the simulator on a scenario and return its frames. Deterministic for a given input."""
-    store = QRangeStore()
-    Simulator(store=store, init=initial_state(scenario["agents"])).simulate(iterations)
-    return store_to_frames(store.store)
+def simulate(scenario: dict[str, Any], iterations: int, on_frame: OnFrame) -> None:
+    """Run a scenario, handing each committed step to `on_frame`. Deterministic for a given input.
+
+    History isn't kept: memory stays constant however long the run.
+    """
+    sim = Simulator(QRangeStore(), initial_state(scenario["agents"]), keep_history=False)
+    sim.simulate(iterations, on_frame)
 
 
 class Heartbeat:
@@ -140,6 +174,7 @@ class Worker:
         stale_after_seconds: float = STALE_AFTER_SECONDS,
         max_attempts: int = MAX_ATTEMPTS,
         poll_seconds: float = POLL_SECONDS,
+        batch_steps: int = FRAME_BATCH_SIZE,
     ):
         self.engine = engine
         self.worker_id = worker_id
@@ -147,6 +182,7 @@ class Worker:
         self.stale_after_seconds = stale_after_seconds
         self.max_attempts = max_attempts
         self.poll_seconds = poll_seconds
+        self.batch_steps = batch_steps
         self._stop = threading.Event()
 
     @property
@@ -188,6 +224,12 @@ class Worker:
                 )
                 .returning(Run.id, Run.status)
             ).all()
+            requeued = [run_id for run_id, status in rows if status is RunStatus.QUEUED]
+            if requeued:
+                # The retry recomputes from t0; the partial frames would collide with it.
+                conn.execute(delete(Frame).where(Frame.run_id.in_(requeued)))
+            for run_id, status in rows:
+                notify(conn, run_id, status.value)
         for run_id, status in rows:
             log.warning("run %s: worker lost, now %s", run_id, status)
         return len(rows)
@@ -217,47 +259,71 @@ class Worker:
                 )
                 .returning(Run.id, Run.scenario, Run.iterations, Run.seed)
             ).first()
+            if row:
+                notify(conn, row.id, RunStatus.RUNNING.value)
         return ClaimedRun(*row) if row else None
 
-    def _finish(
+    def _commit(
         self,
         run_id: uuid.UUID,
-        status: RunStatus,
-        *,
-        frames: list[dict[str, Any]] | None = None,
+        frames: list[dict[str, Any]],
+        status: RunStatus | None = None,
         error: str | None = None,
-    ) -> bool:
-        """Record the outcome and the frames in one transaction, only if we still own the run."""
+    ) -> None:
+        """Insert a batch of frames, optionally set the final status, and notify listeners: one
+        transaction, only while this worker owns the run.
+
+        The run row is locked first, so a concurrent reclaim either happens before (we see we
+        lost the run and raise RunLost) or waits until this batch is in.
+        """
         with self.engine.begin() as conn:
             owned = conn.execute(
-                update(Run)
+                select(Run.id)
                 .where(
                     Run.id == run_id,
                     Run.worker_id == self.worker_id,
                     Run.status == RunStatus.RUNNING,
                 )
-                .values(status=status, error=error, finished_at=func.now())
-                .returning(Run.id)
+                .with_for_update()
             ).first()
             if owned is None:
-                log.warning("run %s was reclaimed by another worker; discarding result", run_id)
-                return False
+                raise RunLost(run_id)
             if frames:
                 conn.execute(insert(Frame), [{"run_id": run_id, **f} for f in frames])
-        return True
+            if status is not None:
+                conn.execute(
+                    update(Run)
+                    .where(Run.id == run_id)
+                    .values(status=status, error=error, finished_at=func.now())
+                )
+            notify(conn, run_id, status.value if status else str(frames[-1]["seq"]))
 
     def execute(self, run: ClaimedRun) -> None:
         log.info("run %s: started (%d iterations)", run.id, run.iterations)
+        buffer = FrameBuffer(initial_state(run.scenario["agents"]), self.batch_steps)
+
+        def on_frame(t_start: float, t_end: float, state: dict) -> None:
+            buffer.add(t_start, t_end, state)
+            if buffer.full():
+                self._commit(run.id, buffer.take())
+
         with Heartbeat(self.engine, run.id, self.worker_id, self.heartbeat_seconds):
             try:
-                frames = simulate_frames(run.scenario, run.iterations)
+                simulate(run.scenario, run.iterations, on_frame)
+                self._commit(run.id, buffer.take(), RunStatus.SUCCEEDED)
+                log.info("run %s: succeeded", run.id)
+            except RunLost:
+                log.warning("run %s was reclaimed by another worker; stopped", run.id)
             except Exception as err:
                 # Any simulation error fails this run only; the worker keeps serving the queue.
+                # Frames already written stay, so the failure can be inspected.
                 log.exception("run %s: failed", run.id)
-                self._finish(run.id, RunStatus.FAILED, error=f"{type(err).__name__}: {err}")
-                return
-            if self._finish(run.id, RunStatus.SUCCEEDED, frames=frames):
-                log.info("run %s: succeeded (%d frames)", run.id, len(frames))
+                try:
+                    self._commit(
+                        run.id, buffer.take(), RunStatus.FAILED, f"{type(err).__name__}: {err}"
+                    )
+                except RunLost:
+                    log.warning("run %s was reclaimed before its failure was recorded", run.id)
 
     def run_once(self) -> bool:
         """Reclaim stale runs, then execute one queued run. False if the queue was empty."""
@@ -294,7 +360,10 @@ def main() -> None:
     # look like the owner of runs its previous incarnation claimed.
     worker_id = f"{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
     engine = make_engine()
-    worker = Worker(engine, worker_id)
+    batch_steps = int(os.environ.get("FRAME_BATCH_SIZE", FRAME_BATCH_SIZE))
+    if batch_steps < 1:
+        raise ValueError(f"FRAME_BATCH_SIZE must be >= 1, got {batch_steps}")
+    worker = Worker(engine, worker_id, batch_steps=batch_steps)
     install_signal_handlers(worker)
     log.info("worker %s waiting for runs", worker_id)
     try:

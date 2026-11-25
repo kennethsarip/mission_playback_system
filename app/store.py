@@ -119,6 +119,15 @@ class QRangeStore:
             lambda low, high: low < key <= high,
         )
 
+    def discard_ended_before(self, key):
+        """Forget records that ended before `key`; lookups at `key` or later are unaffected.
+
+        Records are dropped from the front while their reach is below `key`, so this is cheap
+        when called regularly. A record ending exactly at `key` is kept: `before(key)` needs it.
+        """
+        cut = bisect_left(self._reach, key)
+        del self._lows[:cut], self._recs[:cut], self._reach[:cut]
+
     def __len__(self):
         return len(self._recs)
 

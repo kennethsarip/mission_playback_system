@@ -129,3 +129,21 @@ def test_an_exception_from_on_frame_stops_the_run(monkeypatch):
     with pytest.raises(RuntimeError, match="stop here"):
         sim.simulate(iterations=5, on_frame=stop)
     assert len(sim.store) == 2  # the initial state + the one step that was committed
+
+
+def test_without_history_the_store_stays_small_and_the_results_are_identical(monkeypatch):
+    """A long run must not keep every step in memory: only what the next step can still read."""
+    init = {"A": INIT["A"], "B": {**INIT["A"], "timeStep": 1.0}}
+    agents = {"A": CLOCK, "B": CLOCK}
+    with_history, without = [], []
+    build(monkeypatch, agents, init).simulate(50, on_frame=lambda *f: with_history.append(f))
+    lean = Simulator(QRangeStore(), init, agents=agents, keep_history=False)
+    sizes = []
+
+    def record(*frame):
+        without.append(frame)
+        sizes.append(len(lean.store))
+
+    lean.simulate(50, on_frame=record)
+    assert without == with_history
+    assert max(sizes) <= 2 * len(init) + 1
