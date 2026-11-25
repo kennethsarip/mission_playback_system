@@ -148,8 +148,8 @@ def test_reconnecting_with_last_event_id_mid_run_has_no_gaps_or_duplicates(
     w = Worker(engine, "w1", batch_steps=BATCH)
     real_commit = w._commit
 
-    def pause_after_two_batches(run_id, frames, status=None, error=None):
-        real_commit(run_id, frames, status, error)
+    def pause_after_two_batches(run_id, frames, status=None, error=None, **kwargs):
+        real_commit(run_id, frames, status, error, **kwargs)
         # The initial frames fill the first batch together with step 1, so batch 2 ends here.
         if frames and frames[-1]["seq"] == 2 * BATCH * AGENTS - 1:
             paused.set()

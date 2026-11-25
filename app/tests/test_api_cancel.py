@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from db.models import Frame, Run, RunStatus
 from modsim import DEFAULT_SCENARIO
 from tests.test_api_stream import open_stream
+from tests.test_jobs import stats_from_stored_frames
 from worker import Worker
 
 SCENARIO = {"agents": DEFAULT_SCENARIO}
@@ -49,9 +50,9 @@ def test_cancelling_a_running_run_stops_it_within_one_batch(client, engine, monk
     real_commit = w._commit
     commits = []
 
-    def cancel_after_first_batch(run_id, frames, status=None, error=None):
+    def cancel_after_first_batch(run_id, frames, status=None, error=None, **kwargs):
         commits.append(len(frames))  # before the call: the stopping commit raises RunCancelled
-        real_commit(run_id, frames, status, error)
+        real_commit(run_id, frames, status, error, **kwargs)
         if len(commits) == 1:
             resp = client.post(f"/runs/{run_id}/cancel")
             assert (resp.status_code, resp.get_json()["status"]) == (202, "running")
@@ -64,6 +65,8 @@ def test_cancelling_a_running_run_stops_it_within_one_batch(client, engine, monk
     # The batch that saw the flag is kept, then the run stops: 2 of 500 batches written.
     assert commits == [4, 4]
     assert frame_count(engine, run_id) == 8
+    # The stats cover exactly the frames kept, so the partial run can still be judged.
+    assert run.stats == stats_from_stored_frames(engine, run_id)
 
 
 def test_cancelling_a_finished_run_changes_nothing(client, engine):

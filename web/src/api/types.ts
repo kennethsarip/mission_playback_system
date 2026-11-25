@@ -20,7 +20,7 @@ export type RunSummary = {
 
 export type RunStats = {
   energy_drift_rel: number;
-  closest_approach: { agents: [string, string]; distance: number; t: number };
+  closest_approach: { agents: [string, string]; distance: number; t: number } | null; // null: a single body
 };
 
 export type Run = RunSummary & { scenario: Scenario; error: string | null; stats: RunStats | null };

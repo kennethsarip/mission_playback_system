@@ -13,6 +13,7 @@ import worker as worker_module
 from db.models import Frame, Run, RunStatus
 from db.notify import run_channel
 from modsim import DEFAULT_SCENARIO
+from stats import RunStats
 from worker import FrameBuffer, Heartbeat, Worker
 
 SCENARIO = {"agents": DEFAULT_SCENARIO}
@@ -30,9 +31,9 @@ def spy_commits(monkeypatch, worker: Worker, after=None) -> list[tuple[int, str 
     calls = []
     real = worker._commit
 
-    def spy(run_id, frames, status=None, error=None):
+    def spy(run_id, frames, status=None, error=None, **kwargs):
         calls.append((len(frames), status and status.value))
-        real(run_id, frames, status, error)
+        real(run_id, frames, status, error, **kwargs)
         if after:
             after(run_id, len(calls))
 
@@ -60,6 +61,17 @@ def get_run(engine: Engine, run_id: uuid.UUID) -> Run:
 def frame_count(engine: Engine, run_id: uuid.UUID) -> int:
     with Session(engine) as s:
         return s.scalar(select(func.count()).select_from(Frame).where(Frame.run_id == run_id))
+
+
+def stats_from_stored_frames(engine: Engine, run_id: uuid.UUID) -> dict:
+    """The run's stats recomputed from the frames in the database, in commit order."""
+    with Session(engine) as s:
+        frames = s.scalars(select(Frame).where(Frame.run_id == run_id).order_by(Frame.seq)).all()
+    stats = RunStats({f.agent_id: f.state for f in frames if f.step == 0})
+    for f in frames:
+        if f.step > 0:
+            stats.add({f.agent_id: f.state})
+    return stats.result()
 
 
 def age_heartbeat(engine: Engine, run_id: uuid.UUID, by: timedelta = timedelta(hours=1)) -> None:
@@ -163,6 +175,17 @@ def test_run_once_executes_a_run_and_stores_its_frames(engine):
     assert set(last.state) == {"position", "velocity", "mass", "time", "timeStep"}
 
 
+def test_a_succeeded_run_stores_stats_over_every_frame_it_wrote(engine):
+    (run_id,) = queue_runs(engine, 1)
+    # Several batches plus a partial last one: the stats must span all of them, not one batch.
+    make_worker(engine, batch_steps=2).run_once()
+    run = get_run(engine, run_id)
+    assert run.status is RunStatus.SUCCEEDED
+    assert run.stats == stats_from_stored_frames(engine, run_id)
+    assert run.stats["closest_approach"]["agents"] == ["Body1", "Body2"]
+    assert 0 <= run.stats["energy_drift_rel"] < 1e-6
+
+
 def test_run_once_returns_false_when_idle(engine):
     assert make_worker(engine).run_once() is False
 
@@ -178,6 +201,7 @@ def test_a_failing_simulation_marks_the_run_failed_with_the_error(engine, monkey
     assert run.status is RunStatus.FAILED
     assert run.error == "RuntimeError: boom"
     assert run.finished_at is not None
+    assert run.stats is None  # they would describe a run that broke partway
     assert frame_count(engine, run_id) == len(DEFAULT_SCENARIO)  # only the initial state ran
 
 

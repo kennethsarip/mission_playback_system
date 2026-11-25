@@ -120,7 +120,7 @@ app/                    Python backend
   gunicorn.conf.py      API server: gthread workers (each SSE stream holds a thread)
   telemetry.py          OpenTelemetry: per-app TracerProvider, Flask + per-engine SQL spans (off unless OTLP endpoint set),
                         W3C traceparent in/out so the worker continues the POST's trace
-  (planned) stats.py
+  stats.py              Run quality stats (energy drift, closest approach), accumulated by the worker per step (pure)
 queries/                Rust query parser: LALRPOP grammar → JSON AST on stdout
 web/src/                React app. config.ts holds API_URL from VITE_API_URL · routes.ts · index.tsx (router)
   api/                  types.ts (mirrors §8) · client.ts (the only HTTP code; errors → ApiError/Problem)
@@ -208,7 +208,9 @@ type RunSummary = { id: string; status: RunStatus; created_at: string; started_a
   agent_ids: string[]; iterations: number; seed: number; sweep_id: string|null;
   progress: { frames_written: number; t_max: number|null } };
 type Run = RunSummary & { scenario: Scenario; error: string|null;
-  stats: { energy_drift_rel: number; closest_approach: { agents: [string, string]; distance: number; t: number } } | null };
+  stats: { energy_drift_rel: number; closest_approach: { agents: [string, string]; distance: number; t: number } | null } | null };
+// stats: set when a run succeeds or is cancelled (over the frames kept), null while running or if it failed.
+// energy_drift_rel = |E_end − E0| / |E0| (absolute change if E0 = 0). closest_approach is null for a single body.
 type Frame = { seq: number; agent_id: string; step: number; t_start: number; t_end: number; state: AgentInit & { time: number; timeStep: number } };
 type Problem = { error: string; detail?: unknown };                              // body of every 4xx/5xx
 // 422 detail: { path: string; message: string }[], path dotted, e.g. "scenario.agents.Moon.mass" (".[key]" = the ID itself).
@@ -302,7 +304,7 @@ varied (e.g. the Moon's starting speed), with the results compared. This is a sm
 
 | ID | What we'll do, concretely | Done when | Status |
 |---|---|---|---|
-| M7.1 | **Run quality stats.** A pure function computes energy drift (total energy at start vs end, a numerical-accuracy score) and the closest approach between any two bodies. The worker accumulates it while streaming, so it never reloads the run, and stores it on the run | Tested against a 2-body case with a known answer | ☐ |
+| M7.1 | **Run quality stats.** A pure function computes energy drift (total energy at start vs end, a numerical-accuracy score) and the closest approach between any two bodies. The worker accumulates it while streaming, so it never reloads the run, and stores it on the run | Tested against a 2-body case with a known answer | ✅ |
 | M7.2 | **Sweeps API.** `POST /sweeps` takes a base scenario, a parameter path such as `agents.Moon.velocity.y`, and 2–20 values, and creates one run per value in a single transaction (all or nothing). `GET /sweeps/{id}` returns them | An unknown parameter path → 422, and no runs are created | ☐ |
 | M7.3 | **History page** (`/runs`). A paginated table: status, bodies, created, iterations, energy drift, link to playback | Empty, loading and error states all handled | ☐ |
 | M7.4 | **Compare** (`/compare?a=…&b=…`). Two streams driven by one playback clock, trajectories overlaid in different styles | The two runs stay in sync while scrubbing | ☐ |
@@ -350,6 +352,8 @@ Append rows; never edit old ones. The rows below are the original code's baselin
 | 2026-11-24 | `e221a6f` | Python vulnerabilities | `cd app && uvx --python 3.12 pip-audit -r requirements.txt` | 3 (flask-cors 5.0.1 → 6.0.0) |
 | 2026-11-25 | `780f31a` | M8.0 starting point: 51 batches × 200 frames (one 5,000-step 2-body run), 3 rounds | prototype script in the chore PR description, throwaway DB on the dev Postgres | SQLAlchemy batched `INSERT` 585 / 710 / 800 ms · `COPY` 502 / 538 / 644 ms · `INSERT` + `synchronous_commit = off` 656 / 760 / 910 ms (noisy; no clear commit-latency cost) |
 | 2026-11-25 | `780f31a` | `import store` time, best of 5 (warm) | `python -c "import time;t=time.perf_counter();import store;…"` | 14.0 ms (doctest imported at module level) → **0.6 ms** |
+| 2026-11-25 | M7.1 (on `780f31a`) | cost of accumulating run stats per step: best of 5, `simulate()` with a no-op `on_frame` vs `RunStats.add` | `cd app && uv run …` loop over `worker.simulate`, DEFAULT_SCENARIO × 5000 and `bench.ring_scenario(32)` × 500 | 2 bodies 0.067 → 0.080 s (+19 %, 13 ms) · 32 bodies 1.754 → 1.869 s (+6.5 %) |
+| 2026-11-25 | M7.1 | known-answer check: Kepler ellipse e = 0.5 from apoapsis r = 1, 400 steps (~1.2 orbits) | `pytest tests/test_stats.py` | closest approach = r_p = 1/3 within 0.1 %, at T/2 within 1 %; energy drift < 1e-4 |
 
 ## 12. Working process
 
