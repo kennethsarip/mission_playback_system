@@ -52,7 +52,7 @@ string in SQLite, and the browser fetches that blob afterwards. Nothing is visib
  ┌──────▼─ Worker process(es) ──────────────────────┴────────────────┐
  │ runs the Simulator (Python physics + Rust query parser)           │
  └───────────────────────────────────────────────────────────────────┘
- Around everything: CI on every push · OpenTelemetry traces in Jaeger · hardened containers · kind cluster
+ Around everything: CI on every push · OpenTelemetry traces in Jaeger · hardened containers
 ```
 **Why each layer exists:** the worker tier gets simulations out of the HTTP request (and scales horizontally) ·
 frames in rows make runs queryable by time range and streamable · SSE gets data to the browser as it's computed ·
@@ -94,7 +94,7 @@ prototype pollution in lodash; CORS handling flaws in flask-cors.*
 | Observability | OpenTelemetry → Jaeger (opt-in compose profile); `py-spy` flamegraphs | Evidence for the performance claims |
 | CI | GitHub Actions (checkout/setup-node/setup-uv v7, Node 24 LTS for the web job and image build): python, rust, web, docker, audit jobs. Python tools: pytest 9, ruff 0.17, pip-audit 2.10 | Production-MR quality bar |
 | Security | Non-root slim multi-stage images (since M6.5: read-only root FS, all capabilities dropped, `no-new-privileges`, static web on `nginx-unprivileged`); `pip-audit`/`npm audit`/`cargo audit` + Dependabot | Cheap, visible wins. A full threat model is future work |
-| Clustering | Docker Compose `--scale worker=N`; Kustomize manifests on `kind` | Reviewers can run it locally. kind is first to cut |
+| Clustering | Docker Compose `--scale worker=N` | Reviewers can run it locally. Kubernetes (Kustomize on kind) is deferred to future work (§10) for time scope |
 | Local tooling | `uv` for Python (host has 3.14: **always pin 3.12**), cargo, npm, Docker. Python deps: pip-tools layout, `requirements*.in` → `uv pip compile --universal` → pinned `requirements*.txt` (M6) | Reproducible installs, and Dependabot's `pip` ecosystem understands the layout |
 
 ## 5. Repo map
@@ -141,7 +141,6 @@ Makefile                lint / test / audit / check / fmt / up (§6)
 BUILT_HISTORY.md        Merged milestones + dependency updates: decisions, findings, evidence (template inside)
 files/perf/             Flamegraphs (.svg) + collapsed stacks (.folded) from `make profile`
 files/design/           Visual references for M9.1 (font/colour/layout target); not shipped in the UI
-(planned) infra/k8s/
 ```
 
 ## 6. Commands
@@ -279,7 +278,7 @@ branch `m<N>-<slug>`, and merges to `main` via a PR with green CI. Status: ☐ t
 
 | # | Milestone | Working result at the end | Depends on | Status |
 |---|---|---|---|---|
-| M8 | Scale | Multiple workers benchmarked; kind cluster survives killed pods *(first to cut)* | M6 | ☐ |
+| M8 | Scale | Multiple workers benchmarked: one sweep, 1 worker vs 4 *(first to cut)* | M6, M7 | ☐ |
 | M9 | Ship | Polish, a11y, legacy removed, README write-up, video, zip | all | ☐ |
 
 **What can run in parallel:** nothing left. M8 and M9 both touch the README and M9 polishes M8's output, so they
@@ -287,25 +286,30 @@ run in order.
 
 The API contract (§8) is frozen as of M7 (which added `stats` to `RunSummary`, sweeps and the sweep stream).
 
-**Cut order if behind:** M8.2 kind → M8.1 benchmark.
+**Cut order if behind:** M8.1 benchmark (all of M8).
 **Never cut:** nothing left: M3–M7 are done.
 
 ---
 
 ### M8 — Scale *(first to cut)*
-**In plain terms:** shows the worker design really scales and survives failures. First, a benchmark: the same
-20-run sweep with 1 worker vs 4. Second, the whole system on a local Kubernetes cluster (kind), where we kill
-pieces on purpose and show runs still finish.
-**Files:** `infra/k8s/**`, `scripts/kind-up.sh`, `scripts/bench_sweep.sh`, and for M8.0 `app/worker.py` (frame
-writes only) + `files/perf/`.
+**In plain terms:** shows the worker design really scales: the same 20-run sweep with 1 worker vs 4.
+**Files:** `scripts/bench_sweep.sh`.
 
 | ID | What we'll do, concretely | Done when | Status |
 |---|---|---|---|
-| M8.0 | **Faster frame writes.** M6.2's trace: a 5,000-step run spends 85% of `run.execute` in `db.frames.insert` (723 of 851 ms) and 14% simulating. A prototype ruled out commit latency (`synchronous_commit = off`: no gain) and found `COPY` only ~20% faster, so the time is mostly Python-side (building rows, JSON). Profile the insert path with py-spy first, then fix what it shows. Same transaction, ownership check and NOTIFY per batch | Profile before/after in `files/perf/`; `db.frames.insert` share of a 5,000-step run before/after in §11 | ☐ |
 | M8.1 | **Worker scaling benchmark.** `scripts/bench_sweep.sh` submits a 20-run sweep and times it until all finish, with `docker compose up --scale worker=1` vs `=4`. Workers are separate processes, so Python's GIL doesn't limit them | §11 row with both times | ☐ |
-| M8.2 | **Kubernetes on kind.** Kustomize manifests: API ×2 behind a Service (ready only when `/healthz` passes), worker ×N, Postgres as a StatefulSet with a volume, Jaeger, config in ConfigMap/Secret. `scripts/kind-up.sh` creates the cluster, loads the images and applies everything | Deleting an API pod doesn't break the UI. Deleting a worker mid-run → another worker finishes the run | ☐ |
 
-**You verify:** `scripts/kind-up.sh`, start a run, `kubectl delete pod <worker>`, and watch the run still succeed.
+**You verify:** `scripts/bench_sweep.sh`, and compare the two times it prints.
+
+### Future work (not in this project)
+Decided 2026-11-25: out of scope for this take-home's time budget. Kept with their plans and evidence, so they can
+be picked up as-is. Listed in the README's "What I'd do with more time". Don't start them without the developer's
+go-ahead.
+
+| ID | What, concretely | Done when |
+|---|---|---|
+| F1 (was M8.0) | **Faster frame writes.** M6.2's trace: a 5,000-step run spends 85% of `run.execute` in `db.frames.insert` (723 of 851 ms) and 14% simulating. A prototype ruled out commit latency (`synchronous_commit = off`: no gain) and found `COPY` only ~20% faster, so the time is mostly Python-side (building rows, JSON). Profile the insert path with py-spy first, then fix what it shows. Same transaction, ownership check and NOTIFY per batch | Profile before/after in `files/perf/`; `db.frames.insert` share of a 5,000-step run before/after in §11 |
+| F2 (was M8.2) | **Kubernetes on kind.** Kustomize manifests: API ×2 behind a Service (ready only when `/healthz` passes), worker ×N, Postgres as a StatefulSet with a volume, Jaeger, config in ConfigMap/Secret. `scripts/kind-up.sh` creates the cluster, loads the images and applies everything | Deleting an API pod doesn't break the UI. Deleting a worker mid-run → another worker finishes the run |
 
 ### M9 — Ship
 **In plain terms:** finish and package. Make it look good, remove the old code paths, write the final README, record
