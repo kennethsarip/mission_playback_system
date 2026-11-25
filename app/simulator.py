@@ -6,7 +6,7 @@ from collections.abc import Callable
 from functools import reduce
 from operator import __or__
 
-from modsim import agents
+from modsim import body_agents
 from store import QRangeStore
 
 # on_frame(t_start, t_end, state): one committed step of one agent.
@@ -48,15 +48,19 @@ class Simulator:
     Args:
         store (QRangeStore): The data store in which to save the simulation results.
         init (dict): The initial state of the universe.
+        agents (dict): State managers per agent ID. Defaults to a gravitating body for every agent
+            in `init`.
     """
 
-    def __init__(self, store: QRangeStore, init: dict):
+    def __init__(self, store: QRangeStore, init: dict, agents: dict | None = None):
         # NOTE: Creating a Simulator object does all the simulation "building"
         self.store = store
         store[-999999999, 0] = init
         self.init = init
         self.times = {agentId: state["time"] for agentId, state in init.items()}
         self.sim_graph = {}
+        if agents is None:
+            agents = body_agents(list(init))
         for agentId, sms in agents.items():
             agent = []
             for sm in sms:

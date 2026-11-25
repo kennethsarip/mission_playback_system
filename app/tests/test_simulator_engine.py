@@ -1,12 +1,11 @@
 """The simulator engine's contract: query parsing, dependency ordering and its error paths.
 
-Custom agent definitions replace modsim's via monkeypatch, so these tests exercise the engine
-on its own.
+Custom agent definitions are passed in place of the physics bodies, so these tests exercise the
+engine on its own.
 """
 
 import pytest
 
-import simulator
 from simulator import Simulator, parse_query
 from store import QRangeStore
 
@@ -16,8 +15,7 @@ def sm(consumed: str, produced: str, function) -> dict:
 
 
 def build(monkeypatch, agents: dict, init: dict) -> Simulator:
-    monkeypatch.setattr(simulator, "agents", agents)
-    return Simulator(QRangeStore(), init)
+    return Simulator(QRangeStore(), init, agents=agents)
 
 
 INIT = {"A": {"time": 0.0, "timeStep": 1.0, "x": 1.0, "y": 10.0}}
