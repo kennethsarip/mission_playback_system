@@ -67,7 +67,7 @@ services:
       dockerfile: app/Dockerfile
     command: ['python3', '-m', 'worker']
     environment:
-      <<: *db-env
+      <<: [*db-env, *otel-env]
       FRAME_BATCH_SIZE: ${FRAME_BATCH_SIZE:-100}
     volumes:
       - ./app/:/app/

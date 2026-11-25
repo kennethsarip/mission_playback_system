@@ -20,6 +20,7 @@ from api.errors import Problem, validation_problem
 from api.schemas import ListRunsQuery, RunCreate
 from db.models import Frame, Run, RunStatus
 from db.notify import notify
+from telemetry import current_traceparent
 
 bp = Blueprint("runs", __name__)
 
@@ -94,6 +95,7 @@ def create_run():
         scenario=body.scenario.model_dump(mode="json"),
         iterations=body.iterations,
         seed=body.seed,
+        traceparent=current_traceparent(),
     )
     session.add(run)
     session.commit()

@@ -118,7 +118,8 @@ app/                    Python backend
   presets.py            Earth–Moon, figure-8, inner solar system (served by GET /presets)
   settings.py           env settings shared by API and worker (FRAME_BATCH_SIZE)
   gunicorn.conf.py      API server: gthread workers (each SSE stream holds a thread)
-  telemetry.py          OpenTelemetry: per-app TracerProvider, Flask + per-engine SQL spans (off unless OTLP endpoint set)
+  telemetry.py          OpenTelemetry: per-app TracerProvider, Flask + per-engine SQL spans (off unless OTLP endpoint set),
+                        W3C traceparent in/out so the worker continues the POST's trace
   (planned) stats.py
 queries/                Rust query parser: LALRPOP grammar → JSON AST on stdout
 web/src/                React app. config.ts holds API_URL from VITE_API_URL · routes.ts · index.tsx (router)
@@ -301,7 +302,7 @@ flamegraphs · debug server as root in ~1 GB images → gunicorn as a non-root u
 | ID | What we'll do, concretely | Done when | Status |
 |---|---|---|---|
 | M6.1 | **Tracing setup.** `app/telemetry.py` configures OpenTelemetry: automatic spans for every Flask request and SQL query, exported to Jaeger. Jaeger runs only when asked (`docker compose --profile obs up`), so the default stack stays light | Jaeger shows a request with its SQL spans | ✅ |
-| M6.2 | **One trace per run, end to end.** The API saves the trace id on the run row (`traceparent`). The worker continues that trace and adds spans `sim.build`, `sim.step` (per batch) and `db.frames.insert` | A single trace shows POST → queue wait → simulation → inserts | ☐ |
+| M6.2 | **One trace per run, end to end.** The API saves the trace id on the run row (`traceparent`). The worker continues that trace and adds spans `sim.build`, `sim.step` (per batch) and `db.frames.insert` | A single trace shows POST → queue wait → simulation → inserts | ✅ |
 | M6.3 | **Faster simulator start-up.** Today every query spawns the Rust binary separately (20 spawns for 2 bodies, growing with every body added). The binary gains a batch mode (JSON array of queries in → JSON array of results out), and Python sends all unique queries in one call and caches them. Binary path via `QUERY_PARSER_BIN` | Build time stays flat as the body count grows (§11) | ✅ |
 | M6.4 | **Flamegraphs, before and after.** `make profile` runs a fixed scenario under `py-spy` and saves an SVG flamegraph to `files/perf/`. It's run on the original code (commit `e221a6f`, in a temporary worktree) and on the current code | §11 rows + images ready for the README | ✅ |
 | M6.5 | **Production containers.** API already on gunicorn since M4.5 (no `--debug`); worker separate, healthchecks with `depends_on: service_healthy`. Images are multi-stage: Rust compiled in a builder, shipped on `python:3.12-slim` without compilers. A non-root `USER`. The web image serves a static build via unprivileged nginx. Hot-reload dev mode moves to a compose override (`make dev`) | `id -u` ≠ 0 in every container. Image sizes before/after in §11 | ☐ |
@@ -393,6 +394,8 @@ Append rows; never edit old ones. The rows below are the original code's baselin
 | 2026-11-24 | M6.8 | step cost, per-agent reads (`6d3f400`) vs one read per lockstep round, same method as M6.7 | same | 6.6–6.7 / 19.8–20.2 / 123–128 → **6.0–6.1 / 15.0–15.2 / 107–113 µs** per body-step (−9% / −24% / −11%); golden frames unchanged |
 | 2026-11-24 | M6.7+M6.8 | step cost, pre-M6.7 engine (`e009184`) vs both, one alternating A/B session | same | 8.4–8.7 / 20.9–21.7 / 128–130 → **6.2–6.4 / 15.0–15.1 / 107–108 µs** per body-step (**−26% / −29% / −17%**) |
 | 2026-11-24 | M6.1 | a traced request in Jaeger | isolated compose project with `--profile obs` and `OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318`, then Jaeger's `/api/v3/traces?query.service_name=sedaro-nano-api` | `GET /runs` 8.3 ms → child `SELECT` 2.3 ms; `GET /runs/<id>` → `SELECT`; no `/healthz` traces despite polling |
+| 2026-11-24 | M6.2 | one run (Earth–Moon × 5,000) as one trace | `make obs`-equivalent isolated project, `POST /runs`, then Jaeger `/api/v3/traces?query.service_name=sedaro-nano-worker` | 1 trace, 261 spans, API + worker: `POST /runs` → `queue.wait` 848 ms → `run.execute` 851 ms = `sim.build` 1.9 ms + 51 × (`sim.step` + `db.frames.insert`) |
+| 2026-11-24 | M6.2 | where a run's time goes in production (same trace) | sum of span durations by name | **`db.frames.insert` 723 ms (85%)** of which `INSERT` SQL 365 ms, `SELECT`s 61 ms, ~300 ms Python-side; `sim.step` 122 ms (14%) |
 
 ## 12. Working process
 

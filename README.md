@@ -26,7 +26,7 @@ a preset (or build your own 1–32-body scenario) and press **Run simulation**: 
 computed. Pause, drag the timeline, change speed, or tick **Follow live**. The API works on its own too:
 `POST /runs`, then `curl -N localhost:8000/runs/<id>/stream`. Add workers with `docker compose up --scale worker=3`.
 **Tracing:** `make obs` runs the same stack plus Jaeger, with tracing on. Open http://localhost:16686 and pick
-`sedaro-nano-api`: each request is one trace, with its SQL statements as child spans.
+`sedaro-nano-worker`: each run is one trace, from the `POST` through the queue and every frame batch.
 ⏳ Scaling workers, and kind/Kustomize instructions.
 
 ## What changed and why
@@ -82,9 +82,14 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
   - Dependabot keeps all five ecosystems current.
   - Every test is proven to catch what it claims: written to fail first, or checked by deliberately breaking the code it guards (`scripts/mutate.py`).
   - Python dependencies are pinned in lockfiles (`requirements*.in` → `make lock` → `requirements*.txt`).
-  - **OpenTelemetry tracing**, exported to Jaeger (`make obs`): each API request is one trace with its SQL as child
-    spans. It's off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set, and health checks are never traced.
-  - ⏳ End-to-end run traces, hardened containers, clustering.
+  - **OpenTelemetry tracing**, exported to Jaeger (`make obs`). A run is **one trace from the click to the last
+    frame**: `POST /runs` → `queue.wait` → `run.execute` → `sim.build`, then a `sim.step` and a `db.frames.insert`
+    (with its SQL) per batch, across the API and the worker. The run row carries the W3C `traceparent` between
+    them. Tracing is off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Health checks, idle queue polling and
+    heartbeats are never traced, so they don't bury real runs.
+  - The trace showed where production time goes: a 5,000-step Earth–Moon run spends **85% writing frames** and 14%
+    simulating, and waits ~0.85 s in the queue first.
+  - ⏳ Hardened containers, clustering.
 - **Why it matters:** this is the production-MR quality bar, and performance claims are backed by traces and profiles.
 
 ### Frontend: scenario builder & live playback

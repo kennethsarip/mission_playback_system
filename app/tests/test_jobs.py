@@ -168,7 +168,7 @@ def test_run_once_returns_false_when_idle(engine):
 
 
 def test_a_failing_simulation_marks_the_run_failed_with_the_error(engine, monkeypatch):
-    def explode(scenario, iterations, on_frame):
+    def explode(scenario, iterations, on_frame, **_):
         raise RuntimeError("boom")
 
     monkeypatch.setattr(worker_module, "simulate", explode)
@@ -187,7 +187,7 @@ def test_results_are_discarded_if_the_run_was_taken_over(engine, monkeypatch):
     claimed = w1.claim()
     real = worker_module.simulate
 
-    def taken_over_meanwhile(scenario, iterations, on_frame):
+    def taken_over_meanwhile(scenario, iterations, on_frame, **_):
         # While w1 computes, its run is reclaimed and handed to w2.
         with Session(engine) as s:
             s.execute(update(Run).where(Run.id == run_id).values(worker_id="w2"))
@@ -276,7 +276,7 @@ def test_two_workers_run_ten_runs_each_exactly_once(engine, monkeypatch):
     real = worker_module.simulate
     lock = threading.Lock()
 
-    def counting(scenario, iterations, on_frame):
+    def counting(scenario, iterations, on_frame, **_):
         with lock:
             executions[threading.current_thread().name] += 1
         return real(scenario, iterations, on_frame)
@@ -306,7 +306,7 @@ def test_stop_finishes_the_current_run_then_exits(engine, monkeypatch):
     w = make_worker(engine)
     real = worker_module.simulate
 
-    def stop_mid_run(scenario, iterations, on_frame):
+    def stop_mid_run(scenario, iterations, on_frame, **_):
         w.stop()  # SIGTERM arrives while a run is executing
         return real(scenario, iterations, on_frame)
 
@@ -417,7 +417,7 @@ def test_a_requeued_runs_partial_frames_are_deleted(engine, monkeypatch):
 
 
 def test_a_failed_run_keeps_the_frames_it_wrote(engine, monkeypatch):
-    def fail_after_one_step(scenario, iterations, on_frame):
+    def fail_after_one_step(scenario, iterations, on_frame, **_):
         on_frame(0.0, 1.0, {"Body1": {"time": 1.0}})
         raise RuntimeError("boom")
 
