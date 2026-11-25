@@ -49,7 +49,7 @@ PR already says.
 # Milestones
 
 ## M6 — Prove performance & harden
-**Merged:** YYYY-MM-DD · **PR:** [#PR](https://github.com/kennethsarip/sedaro-nano/pull/PR)
+**Merged:** YYYY-MM-DD · **PR:** [#18](https://github.com/kennethsarip/sedaro-nano/pull/18)
 
 Speed claims had no evidence, a run's path through API → queue → worker → database was invisible, and every container
 ran as root on images of 1.7–2 GB. Now `make profile` records before/after flamegraphs, a run is one trace in
