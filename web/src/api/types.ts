@@ -16,6 +16,7 @@ export type RunSummary = {
   seed: number;
   sweep_id: string | null;
   progress: { frames_written: number; t_max: number | null };
+  stats: RunStats | null; // set when a run succeeds or is cancelled
 };
 
 export type RunStats = {
@@ -23,7 +24,7 @@ export type RunStats = {
   closest_approach: { agents: [string, string]; distance: number; t: number } | null; // null: a single body
 };
 
-export type Run = RunSummary & { scenario: Scenario; error: string | null; stats: RunStats | null };
+export type Run = RunSummary & { scenario: Scenario; error: string | null };
 
 export type AgentState = AgentInit & { time: number; timeStep: number };
 

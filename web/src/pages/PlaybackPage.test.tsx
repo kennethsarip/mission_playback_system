@@ -107,6 +107,7 @@ describe('PlaybackPage', () => {
           <Routes>
             <Route path="/runs/:id" element={<PlaybackPage />} />
             <Route path="/" element={<p>builder</p>} />
+            <Route path="/runs" element={<p>history</p>} />
           </Routes>
         </MemoryRouter>
       </Theme>,
@@ -120,6 +121,12 @@ describe('PlaybackPage', () => {
   const statusText = () => screen.getByText(/^Status:/).textContent;
   const frameUrls = () =>
     fetchMock.mock.calls.map(([url]) => new URL(url as string)).filter((u) => u.pathname.endsWith('/frames'));
+
+  it('links to the run history', async () => {
+    await renderPage();
+    fireEvent.click(screen.getByRole('link', { name: 'History' }));
+    expect(await screen.findByText('history')).toBeInTheDocument();
+  });
 
   it('shows the run and streams its frames into the charts', async () => {
     await renderPage();

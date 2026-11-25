@@ -1,10 +1,10 @@
 import { Box, Button, Callout, Flex, Heading, Text } from '@radix-ui/themes';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { MAX_AGENTS } from 'api/types';
 import AgentFields from 'components/AgentFields';
 import TextInput from 'components/TextInput';
 import { useScenarioBuilder } from 'hooks/useScenarioBuilder';
-import { runPath } from 'routes';
+import { Routes, runPath } from 'routes';
 import { type Errors, FORM_ERROR } from 'scenario/draft';
 
 function focusFirstError(errors: Errors) {
@@ -23,9 +23,12 @@ export default function ScenarioBuilderPage() {
 
   return (
     <Box p="5" style={{ maxWidth: 1100, margin: '0 auto' }}>
-      <Heading as="h1" size="7" mb="4">
-        New simulation
-      </Heading>
+      <Flex justify="between" align="center" mb="4" gap="3" wrap="wrap">
+        <Heading as="h1" size="7">
+          New simulation
+        </Heading>
+        <Link to={Routes.HISTORY}>Run history</Link>
+      </Flex>
       <form
         noValidate
         onSubmit={async (e) => {

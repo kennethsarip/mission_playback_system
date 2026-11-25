@@ -43,6 +43,7 @@ function renderPage() {
         <Routes>
           <Route path="/" element={<ScenarioBuilderPage />} />
           <Route path="/runs/:id" element={<RunPage />} />
+          <Route path="/runs" element={<p>history</p>} />
         </Routes>
       </MemoryRouter>
     </Theme>,
@@ -77,6 +78,12 @@ describe('ScenarioBuilderPage', () => {
   };
   const type = (label: string, value: string) =>
     fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+  it('links to the run history', async () => {
+    renderPage();
+    fireEvent.click(screen.getByRole('link', { name: 'Run history' }));
+    expect(await screen.findByText('history')).toBeInTheDocument();
+  });
 
   it('fills the form from the first preset', async () => {
     renderPage();
