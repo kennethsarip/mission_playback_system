@@ -22,7 +22,7 @@ FRAMES_PER_RUN = len(DEFAULT_SCENARIO) * (1 + ITERATIONS)
 
 
 def make_worker(engine: Engine, worker_id: str = "w1", **kwargs) -> Worker:
-    return Worker(engine, worker_id, poll_seconds=0.01, **kwargs)
+    return Worker(engine, worker_id, **{"poll_seconds": 0.01, **kwargs})
 
 
 def spy_commits(monkeypatch, worker: Worker, after=None) -> list[tuple[int, str | None]]:

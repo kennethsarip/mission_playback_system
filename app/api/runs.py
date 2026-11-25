@@ -19,7 +19,7 @@ from api import db_session
 from api.errors import Problem, validation_problem
 from api.schemas import ListRunsQuery, RunCreate
 from db.models import Frame, Run, RunStatus
-from db.notify import notify
+from db.notify import notify, notify_queued
 from telemetry import current_traceparent
 
 bp = Blueprint("runs", __name__)
@@ -98,6 +98,7 @@ def create_run():
         traceparent=current_traceparent(),
     )
     session.add(run)
+    notify_queued(session)  # same transaction: workers hear of the run only once it's visible
     session.commit()
     return run_summary(run, NO_PROGRESS), 202, {"Location": f"/runs/{run.id}"}
 

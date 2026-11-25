@@ -88,7 +88,8 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
     them. Tracing is off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Health checks, idle queue polling and
     heartbeats are never traced, so they don't bury real runs.
   - The trace showed where production time goes: a 5,000-step Earth–Moon run spends **85% writing frames** and 14%
-    simulating, and waits ~0.85 s in the queue first.
+    simulating, and waited up to a second in the queue first. Idle workers now `LISTEN` for new runs instead of
+    polling every second: queue wait **657 → 7 ms** (median of 10).
   - ⏳ Hardened containers, clustering.
 - **Why it matters:** this is the production-MR quality bar, and performance claims are backed by traces and profiles.
 

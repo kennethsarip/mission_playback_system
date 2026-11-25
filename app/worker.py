@@ -18,6 +18,7 @@ import os
 import signal
 import socket
 import threading
+import time
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
@@ -26,6 +27,7 @@ from datetime import datetime
 from types import FrameType
 from typing import Any
 
+import psycopg
 from opentelemetry.instrumentation.utils import suppress_instrumentation
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.trace import (
@@ -42,7 +44,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from db import make_engine
 from db.models import Frame, Run, RunStatus, run_status
-from db.notify import notify
+from db.notify import RUNS_QUEUED, listen_url, notify
 from modsim import initial_state
 from settings import FRAME_BATCH_SIZE_DEFAULT, frame_batch_size
 from simulator import OnFrame, Simulator
@@ -59,7 +61,11 @@ log = logging.getLogger("worker")
 HEARTBEAT_SECONDS = 5.0
 STALE_AFTER_SECONDS = 30.0
 MAX_ATTEMPTS = 3
-POLL_SECONDS = 1.0
+# An idle worker waits for a `runs_queued` notification; the poll is only the fallback for runs
+# nobody announced (a reclaimed run) or a missed notification.
+POLL_SECONDS = 5.0
+# How often an idle wait checks for stop(), so SIGTERM ends it promptly.
+STOP_CHECK_SECONDS = 0.5
 
 
 class RunLost(Exception):
@@ -226,6 +232,53 @@ class Heartbeat:
         self._thread.join()
 
 
+class QueueListener:
+    """A LISTEN connection on `runs_queued`, so an idle worker wakes the moment a run is queued.
+
+    Optional by design: if the connection can't be opened or breaks, the error is logged and the
+    worker polls instead, reconnecting on its next idle wait. A missed wake-up only delays a run
+    until the next poll, because the runs table, not the notification, is the queue.
+    """
+
+    def __init__(self, url: str):
+        self._url = url
+        self._conn: psycopg.Connection | None = None
+
+    def _connect(self) -> psycopg.Connection:
+        if self._conn is None:
+            conn = psycopg.connect(self._url, autocommit=True, connect_timeout=5)
+            conn.execute(f"LISTEN {RUNS_QUEUED}")
+            self._conn = conn
+        return self._conn
+
+    def open(self) -> None:
+        """LISTEN before the first claim, so a run queued in between still wakes the worker."""
+        try:
+            self._connect()
+        except psycopg.Error:
+            log.warning("listening for queued runs failed; polling instead", exc_info=True)
+
+    def wait(self, seconds: float, stopping: threading.Event) -> bool:
+        """Block until a run is queued (True), `seconds` pass, or `stopping` is set (False)."""
+        deadline = time.monotonic() + seconds
+        while not stopping.is_set() and (left := deadline - time.monotonic()) > 0:
+            timeout = min(left, STOP_CHECK_SECONDS)
+            try:
+                if list(self._connect().notifies(timeout=timeout, stop_after=1)):
+                    return True
+            except psycopg.Error:
+                log.warning("listening for queued runs failed; polling instead", exc_info=True)
+                self.close()
+                stopping.wait(left)  # sleep out this poll, as a worker without a listener would
+                return False
+        return False
+
+    def close(self) -> None:
+        if self._conn is not None:
+            self._conn.close()
+            self._conn = None
+
+
 class Worker:
     def __init__(
         self,
@@ -238,8 +291,11 @@ class Worker:
         poll_seconds: float = POLL_SECONDS,
         batch_steps: int = FRAME_BATCH_SIZE_DEFAULT,
         tracer_provider: TracerProvider | None = None,
+        listen_url: str | None = None,
     ):
+        """`listen_url` enables waking on `runs_queued`; without it the worker only polls."""
         self.engine = engine
+        self.listen_url = listen_url
         self.tracer = (tracer_provider or NoOpTracerProvider()).get_tracer("sedaro-nano.worker")
         self.worker_id = worker_id
         self.heartbeat_seconds = heartbeat_seconds
@@ -462,9 +518,20 @@ class Worker:
         return True
 
     def run_forever(self) -> None:
-        while not self.stopping:
-            if not self.run_once():
-                self._stop.wait(self.poll_seconds)
+        listener = QueueListener(self.listen_url) if self.listen_url else None
+        if listener:
+            listener.open()
+        try:
+            while not self.stopping:
+                if self.run_once():
+                    continue
+                if listener:
+                    listener.wait(self.poll_seconds, self._stop)
+                else:
+                    self._stop.wait(self.poll_seconds)
+        finally:
+            if listener:
+                listener.close()
         log.info("worker %s stopped", self.worker_id)
 
 
@@ -490,7 +557,13 @@ def main() -> None:
     provider = tracer_provider_from_env("sedaro-nano-worker")
     if provider is not None:
         instrument_engine(engine, provider)
-    worker = Worker(engine, worker_id, batch_steps=frame_batch_size(), tracer_provider=provider)
+    worker = Worker(
+        engine,
+        worker_id,
+        batch_steps=frame_batch_size(),
+        tracer_provider=provider,
+        listen_url=listen_url(engine),
+    )
     install_signal_handlers(worker)
     log.info("worker %s waiting for runs", worker_id)
     try:
