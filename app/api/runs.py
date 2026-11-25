@@ -18,7 +18,8 @@ from sqlalchemy.orm import Session
 from api import db_session
 from api.errors import Problem, validation_problem
 from api.schemas import ListRunsQuery, RunCreate
-from db.models import Frame, Run
+from db.models import Frame, Run, RunStatus
+from db.notify import notify
 
 bp = Blueprint("runs", __name__)
 
@@ -129,3 +130,24 @@ def get_run(run_id: uuid.UUID):
         abort(404)
     progress = progress_by_run(session, [run.id]).get(run.id, NO_PROGRESS)
     return run_detail(run, progress)
+
+
+@bp.post("/runs/<uuid:run_id>/cancel")
+def cancel_run(run_id: uuid.UUID):
+    """Queued: cancelled at once. Running: flagged; the worker stops at its next batch and keeps
+    the frames written so far. Finished: nothing changes. Always 202 with the current summary."""
+    session = db_session()
+    # Lock the row: a worker claiming it skips it (SKIP LOCKED), or has already made it running.
+    run = session.get(Run, run_id, with_for_update=True)
+    if run is None:
+        abort(404)
+    if run.status is RunStatus.QUEUED:
+        run.status = RunStatus.CANCELLED
+        run.finished_at = func.now()
+        notify(session.connection(), run.id, RunStatus.CANCELLED.value)
+    elif run.status is RunStatus.RUNNING:
+        run.cancel_requested = True
+    session.commit()
+    session.refresh(run)
+    progress = progress_by_run(session, [run.id]).get(run.id, NO_PROGRESS)
+    return run_summary(run, progress), 202

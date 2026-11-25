@@ -97,7 +97,9 @@ def test_get_run_returns_the_full_run(client):
 def add_frames(engine: Engine, run_id: uuid.UUID, n: int) -> None:
     with Session(engine) as s:
         s.add_all(
-            Frame(run_id=run_id, agent_id="Earth", seq=i, t_start=i, t_end=i + 0.5, state={})
+            Frame(
+                run_id=run_id, agent_id="Earth", seq=i, step=i, t_start=i, t_end=i + 0.5, state={}
+            )
             for i in range(n)
         )
         s.commit()

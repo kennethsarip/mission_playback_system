@@ -4,7 +4,7 @@ these; the simulator and worker work on the plain dicts they produce."""
 import uuid
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 MAX_AGENTS = 32
 MAX_ITERATIONS = 20_000
@@ -49,3 +49,22 @@ class ListRunsQuery(BaseModel):
     limit: Annotated[int, Field(ge=1, le=100)] = 20
     cursor: str | None = None
     sweep_id: uuid.UUID | None = None
+
+
+class FramesQuery(BaseModel):
+    """GET /runs/{id}/frames query string (lax: values arrive as strings)."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    after_seq: Annotated[int, Field(ge=0)] | None = None
+    from_t: float | None = None
+    to_t: float | None = None
+    agent: AgentId | None = None
+    stride: Annotated[int, Field(ge=1, le=1000)] = 1
+    limit: Annotated[int, Field(ge=1, le=10_000)] = 5000
+
+    @model_validator(mode="after")
+    def _range_is_ordered(self) -> "FramesQuery":
+        if self.from_t is not None and self.to_t is not None and self.from_t > self.to_t:
+            raise ValueError("from_t must be <= to_t")
+        return self

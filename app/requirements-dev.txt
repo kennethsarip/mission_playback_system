@@ -2,3 +2,4 @@
 pip-audit~=2.10
 pytest~=9.2
 ruff~=0.17
+numpy~=2.5.5  # physics tests only; the simulator uses plain floats since M4.3

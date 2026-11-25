@@ -2,11 +2,15 @@
 
 import json
 import subprocess
+from collections.abc import Callable
 from functools import reduce
 from operator import __or__
 
-from modsim import agents
+from modsim import body_agents
 from store import QRangeStore
+
+# on_frame(t_start, t_end, state): one committed step of one agent.
+OnFrame = Callable[[float, float, dict], None]
 
 
 def parse_query(query):
@@ -44,15 +48,29 @@ class Simulator:
     Args:
         store (QRangeStore): The data store in which to save the simulation results.
         init (dict): The initial state of the universe.
+        agents (dict): State managers per agent ID. Defaults to a gravitating body for every agent
+            in `init`.
+        keep_history (bool): Keep every step in `store` (default). False drops steps that no agent
+            can read any more, so memory stays constant however long the run: for callers that
+            consume steps through `on_frame` instead of reading the store afterwards.
     """
 
-    def __init__(self, store: QRangeStore, init: dict):
+    def __init__(
+        self,
+        store: QRangeStore,
+        init: dict,
+        agents: dict | None = None,
+        keep_history: bool = True,
+    ):
         # NOTE: Creating a Simulator object does all the simulation "building"
         self.store = store
+        self.keep_history = keep_history
         store[-999999999, 0] = init
         self.init = init
         self.times = {agentId: state["time"] for agentId, state in init.items()}
         self.sim_graph = {}
+        if agents is None:
+            agents = body_agents(list(init))
         for agentId, sms in agents.items():
             agent = []
             for sm in sms:
@@ -167,13 +185,24 @@ class Simulator:
             case "Tuple":
                 raise Exception("Tuple production not yet implemented")
 
-    def simulate(self, iterations: int = 500):
-        """Simulate the universe for a given number of iterations."""
+    def simulate(self, iterations: int = 500, on_frame: OnFrame | None = None):
+        """Simulate the universe for a given number of iterations.
+
+        `on_frame(t_start, t_end, state)` is called once per committed step, in commit order, right
+        after the step is stored. It lets callers stream results while the run is computing; an
+        exception it raises stops the run.
+        """
         for _ in range(iterations):
             for agentId in self.init:
                 t = self.times[agentId]
                 universe = self.read(t)
                 if set(universe) == set(self.init):
                     newState = self.step(agentId, universe)
-                    self.store[t, newState[agentId]["time"]] = newState
-                    self.times[agentId] = newState[agentId]["time"]
+                    t_next = newState[agentId]["time"]
+                    self.store[t, t_next] = newState
+                    self.times[agentId] = t_next
+                    if on_frame is not None:
+                        on_frame(t, t_next, newState)
+            if not self.keep_history:
+                # Every agent reads the universe at its own time or later from now on.
+                self.store.discard_ended_before(min(self.times.values()))

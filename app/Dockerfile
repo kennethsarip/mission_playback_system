@@ -23,4 +23,5 @@ RUN mkdir /queries
 
 COPY --from=builder /queries/target/release/sedaro-nano-queries /queries/target/release/sedaro-nano-queries
 
-CMD [ "python3", "-m" , "flask", "run", "--debug", "--host=0.0.0.0", "--port=8000" ]
+# gunicorn with threaded workers: each open SSE stream holds a thread (see gunicorn.conf.py).
+CMD [ "gunicorn", "-c", "gunicorn.conf.py", "app:create_app()" ]

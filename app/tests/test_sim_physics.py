@@ -11,6 +11,7 @@ import pytest
 from conftest import APP_DIR
 
 from modsim import DEFAULT_SCENARIO, ETA, initial_state, timestep_manager
+from presets import FIGURE_EIGHT, FIGURE_EIGHT_PERIOD
 from simulator import Simulator
 from store import QRangeStore
 
@@ -36,10 +37,20 @@ def momentum(snapshot: dict) -> np.ndarray:
 
 
 def energy(snapshot: dict) -> float:
-    a, b = snapshot["Body1"], snapshot["Body2"]
-    kinetic = sum(0.5 * s["mass"] * vec(s["velocity"]) @ vec(s["velocity"]) for s in (a, b))
-    separation = np.linalg.norm(vec(a["position"]) - vec(b["position"]))
-    return kinetic - a["mass"] * b["mass"] / separation
+    """Total energy of N bodies: kinetic plus the potential of every pair (G = 1)."""
+    bodies = list(snapshot.values())
+    kinetic = sum(0.5 * s["mass"] * vec(s["velocity"]) @ vec(s["velocity"]) for s in bodies)
+    potential = sum(
+        -a["mass"] * b["mass"] / np.linalg.norm(vec(a["position"]) - vec(b["position"]))
+        for i, a in enumerate(bodies)
+        for b in bodies[i + 1 :]
+    )
+    return kinetic + potential
+
+
+def max_energy_error(snapshots: list[dict]) -> float:
+    e0 = energy(snapshots[0])
+    return max(abs(energy(s) - e0) / abs(e0) for s in snapshots)
 
 
 def separation(snapshot: dict) -> float:
@@ -96,10 +107,11 @@ def test_bodies_advance_in_lockstep(ten_orbits):
 def test_timestep_is_a_fraction_of_the_free_fall_time():
     a = {"x": 0.0, "y": 0.0, "z": 0.0}
     b = {"x": 4.0, "y": 0.0, "z": 0.0}
-    dt = timestep_manager(a, 1.0, b, 3.0)
+    dt = timestep_manager(a, 1.0, {"position": b, "mass": 3.0})
     assert dt == pytest.approx(ETA * np.sqrt(4.0**3 / 4.0))
-    assert dt == timestep_manager(b, 3.0, a, 1.0)  # symmetric, so bodies stay in lockstep
-    closer = timestep_manager(a, 1.0, {"x": 1.0, "y": 0.0, "z": 0.0}, 3.0)
+    # symmetric, so bodies stay in lockstep
+    assert dt == timestep_manager(b, 3.0, {"position": a, "mass": 1.0})
+    closer = timestep_manager(a, 1.0, {"position": {"x": 1.0, "y": 0.0, "z": 0.0}, "mass": 3.0})
     assert closer < dt
 
 
@@ -155,3 +167,66 @@ def test_runs_are_byte_identical_across_processes():
         ).stdout
         digests.add(hashlib.sha256(out.encode()).hexdigest())
     assert len(digests) == 1
+
+
+# --- N bodies -------------------------------------------------------------------------------------
+
+
+def ring(n_planets: int) -> dict:
+    """A heavy central body with `n_planets` light bodies on circular orbits at radii 1, 2, 3…"""
+    scenario = {"Sun": {"position": v3(0, 0), "velocity": v3(0, 0), "mass": 1.0}}
+    for i in range(n_planets):
+        r, angle = i + 1.0, 2.0 * i  # spread around the orbit so planets don't line up
+        speed = np.sqrt(1.0 / r)
+        scenario[f"P{i}"] = {
+            "position": v3(r * np.cos(angle), r * np.sin(angle)),
+            "velocity": v3(-speed * np.sin(angle), speed * np.cos(angle)),
+            "mass": 1e-3,
+        }
+    return scenario
+
+
+def v3(x: float, y: float, z: float = 0.0) -> dict:
+    return {"x": float(x), "y": float(y), "z": float(z)}
+
+
+@pytest.fixture(scope="module")
+def figure_eight() -> list[dict]:
+    # ~700 adaptive steps per period; run a little past one period.
+    return run(FIGURE_EIGHT, iterations=1200)
+
+
+def test_figure_eight_returns_to_its_starting_shape_after_one_period(figure_eight):
+    """The three-body figure-8 is periodic: after one period every body is back where it began."""
+    at_period = min(figure_eight, key=lambda s: abs(s["A"]["time"] - FIGURE_EIGHT_PERIOD))
+    assert at_period["A"]["time"] == pytest.approx(FIGURE_EIGHT_PERIOD, abs=0.02)
+    for agent in FIGURE_EIGHT:
+        start, end = vec(figure_eight[0][agent]["position"]), vec(at_period[agent]["position"])
+        assert np.linalg.norm(end - start) < 0.05, agent
+
+
+def test_energy_is_conserved_for_three_bodies(figure_eight):
+    assert max_energy_error(figure_eight) < 1e-4
+
+
+def test_energy_and_momentum_are_conserved_for_eight_bodies():
+    snapshots = run(ring(7), iterations=1500)
+    assert max_energy_error(snapshots) < 1e-4
+    p0 = momentum(snapshots[0])
+    assert max(np.linalg.norm(momentum(s) - p0) for s in snapshots) < 1e-9
+
+
+def test_n_bodies_advance_in_lockstep():
+    snapshots = run(ring(7), iterations=200)
+    assert len(snapshots) == 201  # every round complete: no body fell behind
+    for snap in snapshots:
+        assert len({s["time"] for s in snap.values()}) == 1
+
+
+def test_a_single_body_coasts_in_a_straight_line():
+    lone = {"Probe": {"position": v3(1, 2), "velocity": v3(0.5, -0.25), "mass": 1.0}}
+    end = run(lone, iterations=3)[-1]["Probe"]
+    assert vec(end["velocity"]) == pytest.approx([0.5, -0.25, 0.0])
+    assert vec(end["position"]) == pytest.approx(
+        [1 + 0.5 * end["time"], 2 - 0.25 * end["time"], 0.0]
+    )

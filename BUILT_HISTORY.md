@@ -48,6 +48,59 @@ PR already says.
 
 # Milestones
 
+## M4 — Live data path
+**Merged:** 2026-11-24 · **PR:** [#15](https://github.com/kennethsarip/sedaro-nano/pull/15)
+
+Results only existed once a run finished, the simulator only knew Body1/Body2, and it slowed quadratically with run
+length. Now frames stream to Postgres in batches as they're computed and out to any listener over SSE, with exact
+resume via `Last-Event-ID`. The simulator handles 1–32 bodies and runs 22.8× faster. Presets and cancel are in.
+
+### What changed
+- **Decisions before building** (developer-approved, §8 updated first): `/frames` pages by `seq`, because start
+  times tie at t = 0. A crashed run's frames are deleted and recomputed identically. gunicorn moved into M4.5.
+  Cancelled runs keep their partial frames.
+- **M4.1 `on_frame` hook:** one callback per committed step, in order. An exception from it stops the run.
+- **M4.2 Indexed store:** sorted by start with a running max of ends. Lookups binary-search and scan back only while
+  a record can still reach the key. Same interface and result order.
+- **M4.3 N bodies:** `body_agents(ids)` makes every body attract all the others, with one `agent!(X)` query per
+  body. The dt is the min free-fall time over all pairs, bit-identical from every body, which preserves lockstep.
+  The physics uses plain floats.
+- **M4.4 Streaming writes:** a pure `FrameBuffer`. Each batch and its `NOTIFY` commit in one transaction under the
+  run's row lock (ownership checked per batch). `keep_history=False` bounds memory. Migration 0002 changes the PK to
+  `(run_id, seq)`, adds `step` and an index on `(run_id, t_end)`. Adds `GET /runs/{id}/frames`.
+- **M4.5 SSE:** the stream LISTENs before reading, re-reads the table on every wake-up, and reads status before
+  frames. Ends with `done`/`error`. The API runs on gunicorn gthread.
+- **M4.6:** `GET /presets` (Earth–Moon, figure-8, inner solar system) and `POST /runs/{id}/cancel`.
+
+### Found along the way
+- **The store fix alone gave 8.5×, short of 10×.** The remaining cost was numpy overhead on 3-vectors. The first
+  N-body version (numpy) even made 2-body runs 1.5× slower. Plain floats reached 22.8×. The trade-off: 32 bodies is
+  2× slower than the numpy version, because every body recomputes the same O(N²) dt. Future fix: compute dt once
+  per round.
+- **Fast test polling masked missing NOTIFYs.** A 50 ms test keepalive made broken streams fail fast, but it also
+  let a stream with no NOTIFY (or no LISTEN) pass. The notification tests now use a 60 s keepalive plus a deadline.
+- **Three stream mutations first showed up only as hangs.** The test reader now caps events and fails fast.
+- **First-frame latency is mostly the worker's 1 s idle poll.** The worker could LISTEN for new runs (follow-up).
+- **Flask's JSON sorts keys**, so preset agents are listed alphabetically, consistent with the sorted `agent_ids`.
+
+### Evidence
+| Date | Metric | Command | Before | After |
+|---|---|---|---|---|
+| 2026-11-24 | simulate 500 / 2000 / 5000, 2 bodies, best of 3, build excluded | `bench.py` in `app/`: `Simulator(QRangeStore(), initial_state(DEFAULT_SCENARIO)).simulate(n)` | 0.068 / 0.530 / 3.527 s (`b97f1ed`; 2000→5000: 6.7×) | **0.016 / 0.063 / 0.155 s** (2.5×, linear; **22.8×** at 5000, 11.5× vs upstream's 1.78 s) |
+| 2026-11-24 | Indexed store only (M2 physics) | same | 3.527 s | 0.413 s (8.5×) |
+| 2026-11-24 | Store's own time in simulate(5000) | cProfile, summing `store.py` functions | 3.097 s | 0.120 s |
+| 2026-11-24 | Body-step cost, 2 / 8 / 32 bodies, 500 iterations | `benchn.py`: Sun + planets ring | 2 bodies only | 24 / 55 / 433 µs (numpy version: 67 / 90 / 215 µs) |
+| 2026-11-24 | Migration 0002 on the dev DB's real M3 frames | `alembic upgrade head` | — | 70,014 rows backfilled in ~2 s, 0 nulls |
+| 2026-11-24 | Time-range page on a 10,002-frame run | `EXPLAIN ANALYZE` | bitmap on `run_id`, 8,032 rows filtered, 5.3 ms | `Index Scan using ix_frames_run_id_t_end`, 2.5 ms |
+| 2026-11-24 | First data in a client, 2 bodies × 5,000 | Python client: `POST /runs`, read `/stream` | after the run (5.8–6.8 s) | first frames 0.44–0.95 s; complete 1.4–2.4 s |
+| 2026-11-24 | Drop + resume, figure-8 × 20,000 (Docker, gunicorn) | `curl -sN --max-time 1.5`, then `-H "Last-Event-ID: <id>"` | — | dropped at seq 7199 mid-run → 60,003 frames, unique, contiguous |
+| 2026-11-24 | Cancel a 5-body run mid-way (Docker) | `POST /runs/<id>/cancel` | — | cancelled at the next batch, 32,000 frames kept, stream ends `done {cancelled}` |
+| 2026-11-24 | Tests (pytest / cargo / vitest) | `make test` | 108 / 9 / 9 | **201 / 9 / 9** |
+| 2026-11-24 | Mutations caught | `python3 scripts/mutate.py <lists in PR #15>` | — | all caught, plus 3 equivalent store mutants (explained in the PR) |
+
+**Re-verify:** `make test-py`. Then `docker compose up --build`, post the figure-8 preset with 20,000 iterations,
+`curl -N …/stream`, Ctrl-C, and resume with `Last-Event-ID`.
+
 ## M3 — Runs as background jobs
 **Merged:** 2026-11-24 · **PR:** [#14](https://github.com/kennethsarip/sedaro-nano/pull/14)
 

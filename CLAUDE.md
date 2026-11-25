@@ -68,9 +68,9 @@ the playback clock lets users control time · tracing and profiles *prove* the s
 | Physics | Body2 mass: form `0.0123` vs backend `0.123` | Two sources of truth | ✅ M2.4 |
 | Physics | `simulate()` reads the universe at `t - 0.001` (magic epsilon) | Snapshot reads across agents are ambiguous | ✅ M2.5 |
 | Parser | Grammar regex `[a-zA-z0-9]` (`A-z` also matches `` [\]^_` ``) | `queries/src/grammar.lalrpop` | ✅ M2.6 |
-| Perf | `QRangeStore.__getitem__` scans every record | 500 / 2000 / 5000 iterations: 0.03 / 0.31 / **1.78 s** (quadratic) | M4.2 |
+| Perf | `QRangeStore.__getitem__` scans every record | 500 / 2000 / 5000 iterations: 0.03 / 0.31 / **1.78 s** (quadratic) | ✅ M4.2 |
 | Perf | `parse_query` spawns one subprocess per query | 20 spawns for 2 bodies (~0.09 s warm), grows with agent count | M6.3 |
-| Backend | Whole run runs inside the request; saved as one JSON string in one SQLite row; only the latest run is retrievable | `app/app.py` | ✅ M3 (frames streamed in M4) |
+| Backend | Whole run runs inside the request; saved as one JSON string in one SQLite row; only the latest run is retrievable | `app/app.py` | ✅ M3, M4 |
 | Platform | No CI, no lint, no tests beyond doctests (which run on import); `flask run --debug` as root | `app/Dockerfile`, `app/store.py` | CI/lint/tests ✅ M1 · containers M6 |
 | Security | 24 known-vulnerable npm packages (2 critical, 14 high) + 3 advisories in `flask-cors` 5.0.1 | §11 | ✅ M1.6 (now 0) |
 | Frontend | Body1/Body2 hardcoded (~200 duplicated lines); results only after completion; no loading/error states | `web/src/*.tsx` | M5 (dead `agentId == "time"` check ✅ removed in M1) |
@@ -84,7 +84,7 @@ prototype pollution in lodash; CORS handling flaws in flask-cors.*
 
 | Layer | Choice | Why (don't revisit without a reason in the PR description and this table) |
 |---|---|---|
-| Sim | Python 3.12 + numpy 2.5, drift-kick-drift leapfrog, adaptive dt (✅ M2) | Keep Sedaro's state-manager design; fix it, don't rewrite it |
+| Sim | Python 3.12, drift-kick-drift leapfrog, adaptive dt (✅ M2), N bodies in plain-float arithmetic (M4.3: numpy's per-call cost dominated at ≤ 32 bodies) | Keep Sedaro's state-manager design; fix it, don't rewrite it |
 | Query parser | Rust 2021 + LALRPOP 0.23, called as a subprocess (**cached and batched** in M6.3). The Docker builder is `rust:1.99`. **Must stay ≥ 1.85**, because dependencies now use Rust's 2024 edition | Most of the speed win without a build-system change (no PyO3) |
 | API | **Flask 3** + SQLAlchemy 2 + **Pydantic v2**, gunicorn `gthread` | Respects existing code. FastAPI is a big rewrite for little product gain |
 | Storage | **Postgres 16**: `runs`, `frames`, `sweeps`; Alembic migrations | Concurrent writers, range queries, `LISTEN/NOTIFY` |
@@ -113,7 +113,10 @@ app/                    Python backend
   query_tutorial.md     Upstream tutorial for the query language
   tests/                pytest suite (conftest: throwaway Postgres DB per session, emptied per test; Flask client)
   pyproject.toml        ruff + pytest config · requirements-dev.txt: pytest, ruff, pip-audit
-  (planned) presets.py stats.py telemetry.py
+  presets.py            Earth–Moon, figure-8, inner solar system (served by GET /presets)
+  settings.py           env settings shared by API and worker (FRAME_BATCH_SIZE)
+  gunicorn.conf.py      API server: gthread workers (each SSE stream holds a thread)
+  (planned) stats.py telemetry.py
 queries/                Rust query parser: LALRPOP grammar → JSON AST on stdout
 web/src/                React app. config.ts holds API_URL from VITE_API_URL
   (planned) api/ hooks/ components/ pages/
@@ -130,7 +133,7 @@ BUILT_HISTORY.md        Merged milestones + dependency updates: decisions, findi
 ```sh
 cp .env.example .env && docker compose up --build            # web http://localhost:3030 · api http://localhost:8000
 cd queries && cargo build --release && cargo test            # build the parser before running the sim locally
-cd app && uv run --no-project --python 3.12 --with numpy python test.py   # from app/ (parser path is ../queries/…)
+cd app && uv run --no-project --python 3.12 python test.py   # from app/ (parser path is ../queries/…)
 cd web && npm install && npx tsc --noEmit
 make check                                                   # lint + test + audit: every CI job except the Docker build
 make db                                                      # start the compose Postgres (make test-py does this; tests use a throwaway DB on it)
@@ -155,16 +158,21 @@ runs    id uuid PK · status enum(queued,running,succeeded,failed,cancelled) · 
         · sweep_id uuid NULL FK · error text NULL · stats jsonb NULL · traceparent text NULL · cancel_requested bool
         · attempts int (retries after a worker crash; fail after 3)
         · created_at · started_at NULL · finished_at NULL · worker_id text NULL · heartbeat_at NULL
-frames  run_id FK · agent_id text · seq int · t_start float8 · t_end float8 · state jsonb
-        PK(run_id, agent_id, seq) · INDEX(run_id, t_start)
+frames  run_id FK · seq int · agent_id text · step int · t_start float8 · t_end float8 · state jsonb
+        PK(run_id, seq) · INDEX(run_id, t_end)
 sweeps  id uuid PK · base_scenario jsonb · param_path text · values jsonb · created_at
 ```
 - State machine `queued → running → succeeded | failed | cancelled`. Only the claiming worker transitions a run.
 - A worker whose `heartbeat_at` goes stale has its run reclaimed or failed.
 - `seq` is run-wide (0, 1, 2… across all agents). The initial state is a point frame per agent with
   `t_start = t_end = t0`; every later frame covers the step `[t_start, t_end)` and holds the state at `t_end`.
-- Frames are inserted in batches of `FRAME_BATCH_SIZE` (100), then `NOTIFY run_<id>, '<last seq>'`.
-  `seq` is the SSE event id.
+- `step` is the agent's step number (0 = initial state). Agents advance in lockstep, so `seq` and `t_end` both
+  increase together: `seq` orders a run, `t_end` (the time of the state) is what time filters use.
+- Frames are inserted in batches of `FRAME_BATCH_SIZE` (100) steps, i.e. up to 100 × agents rows, then
+  `NOTIFY run_<id hex>`. Status changes notify the same channel. `seq` is the SSE event id.
+- A run put back in the queue after a worker crash has its frames deleted; the retry recomputes them. The simulator
+  is deterministic, so the recomputed frames are identical and clients that dedupe by `seq` stay correct.
+- A cancelled run keeps the frames written before it stopped.
 
 ## 8. API contract (v1)
 
@@ -179,7 +187,7 @@ type RunSummary = { id: string; status: RunStatus; created_at: string; started_a
   progress: { frames_written: number; t_max: number|null } };
 type Run = RunSummary & { scenario: Scenario; error: string|null;
   stats: { energy_drift_rel: number; closest_approach: { agents: [string, string]; distance: number; t: number } } | null };
-type Frame = { seq: number; agent_id: string; t_start: number; t_end: number; state: AgentInit & { time: number; timeStep: number } };
+type Frame = { seq: number; agent_id: string; step: number; t_start: number; t_end: number; state: AgentInit & { time: number; timeStep: number } };
 type Problem = { error: string; detail?: unknown };                              // body of every 4xx/5xx
 // 422 detail: { path: string; message: string }[], path dotted, e.g. "scenario.agents.Moon.mass" (".[key]" = the ID itself).
 // Malformed JSON → 400 { error } without detail.
@@ -191,24 +199,25 @@ type Problem = { error: string; detail?: unknown };                             
 | `POST /runs` | `{scenario, iterations? 1..20000 = 500, seed?}` | `202 RunSummary` + `Location` · `422 Problem` with field paths |
 | `GET /runs` | `?limit=1..100 (20)&cursor&sweep_id` | `200 {items: RunSummary[], next_cursor}`, newest first |
 | `GET /runs/{id}` | — | `200 Run` · `404` |
-| `GET /runs/{id}/frames` | `?from_t&to_t&agent&stride=1..1000&limit=1..10000 (5000)` | `200 {frames: Frame[], next_from_t}`, ordered by `(t_start, agent_id)` |
+| `GET /runs/{id}/frames` | `?after_seq&from_t&to_t&agent&stride=1..1000&limit=1..10000 (5000)` | `200 {frames: Frame[], next_seq}` ordered by `seq`. Pass `next_seq` back as `after_seq`; `null` = no more. Time filters apply to `t_end`; `stride` keeps steps where `step % stride == 0` · `404` |
 | `GET /runs/{id}/stream` | optional `Last-Event-ID` header | SSE (below) |
-| `POST /runs/{id}/cancel` | — | `202 RunSummary` (no-op if already finished) |
+| `POST /runs/{id}/cancel` | — | `202 RunSummary`. Queued → `cancelled` at once; running → stops within one batch; finished → no-op · `404` |
 | `POST /sweeps` | `{base, param_path e.g. "agents.Body2.velocity.y", values: number[2..20], iterations?, seed?}` | `202 {id, run_ids}` · `422` |
 | `GET /sweeps/{id}` | — | `200 {id, param_path, values, runs: RunSummary[]}` |
 | legacy `GET/POST /simulation` | upstream shape | Kept working until M9.2 |
 
 **SSE events:**
-- `event: status` with `{status}`.
-- `id: <last seq>` + `event: frames` with `{frames: Frame[]}` (≤ 100 steps per event).
-- `event: done`, or `event: error` with `{status, error}`.
+- `event: status` with `{status}`, on connect and on every change.
+- `id: <last seq>` + `event: frames` with `{frames: Frame[]}` (≤ `FRAME_BATCH_SIZE` steps per event).
+- `event: done` with `{status}` (succeeded or cancelled), or `event: error` with `{status, error}` (failed). Then the
+  server closes the stream.
 - `: keepalive` every 15 s.
 
-On connect, the server replays everything with `seq > Last-Event-ID`, then tails live. For a finished run it replays,
+On connect, the server replays everything with `seq > Last-Event-ID` (a non-negative integer, else `400`), then tails live. For a finished run it replays,
 then sends `done`. Clients dedupe by `seq`.
 
 **Env vars:** `WEB_PORT`, `API_PORT`, `VITE_API_URL`, `CORS_ORIGINS`, `DATABASE_URL`, `PG_PORT`, `FRAME_BATCH_SIZE`,
-`WORKER_CONCURRENCY`, `POSTGRES_USER`/`POSTGRES_PASSWORD`/`POSTGRES_DB`, `TEST_DATABASE_URL`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `JAEGER_UI_PORT`, `QUERY_PARSER_BIN`. All documented in `.env.example`.
+`WORKER_CONCURRENCY`, `WEB_CONCURRENCY`/`GUNICORN_THREADS`, `POSTGRES_USER`/`POSTGRES_PASSWORD`/`POSTGRES_DB`, `TEST_DATABASE_URL`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `JAEGER_UI_PORT`, `QUERY_PARSER_BIN`. All documented in `.env.example`.
 
 ## 9. How the simulator works
 
@@ -221,7 +230,7 @@ then sends `done`. Clients dedupe by `seq`.
 - **Physics (`modsim.py`):** drift-kick-drift leapfrog. Each body computes every body's half-step position from the
   shared snapshot, kicks its velocity with gravity at those positions, and drifts its position. The timestep is
   `ETA · √(r³/(G·M))` (ETA = 0.02). It's symmetric, so all bodies compute the same dt and stay in **lockstep**, which
-  the snapshot read relies on. Bodies come from one template, `body_state_managers(other)`. The defaults are
+  the snapshot read relies on. Bodies come from one template, `body_state_managers(others)`; `body_agents(ids)` makes every agent attract all the others, and the `Simulator` builds its graph from the scenario's agents (or an `agents=` override). The defaults are
   `DEFAULT_SCENARIO`, and `initial_state(scenario)` adds `time`/`timeStep`.
 - **Query language:**
   - `x`: this agent's value from the current step.
@@ -235,14 +244,13 @@ then sends `done`. Clients dedupe by `seq`.
 ## 10. Build plan
 
 Completed milestones are moved out of this section into [`BUILT_HISTORY.md`](BUILT_HISTORY.md) when they merge
-(M0–M3 and T1 so far). What remains is below. Each milestone ends with something that works end-to-end, is built on
+(M0–M4 and T1 so far). What remains is below. Each milestone ends with something that works end-to-end, is built on
 branch `m<N>-<slug>`, and merges to `main` via a PR with green CI. Status: ☐ todo · ◐ in progress · ✅ done.
 
 | # | Milestone | Working result at the end | Depends on | Status |
 |---|---|---|---|---|
-| M4 | Live data path | `curl -N /runs/{id}/stream` shows frames arriving as they're computed, for N agents | — | ☐ |
-| M5 | Live playback UI | **Headline feature works in the browser** | M4 | ☐ |
-| M6 | Prove performance & harden | Traces in Jaeger, before/after profiles, faster build, production-mode hardened containers | M4 | ☐ |
+| M5 | Live playback UI | **Headline feature works in the browser** | — | ☐ |
+| M6 | Prove performance & harden | Traces in Jaeger, before/after profiles, faster build, production-mode hardened containers | — | ☐ |
 | M7 | History, compare, sweeps | Browse past runs, overlay two, run a parameter sweep | M5 | ☐ |
 | M8 | Scale | Multiple workers benchmarked; kind cluster survives killed pods *(first to cut)* | M6 | ☐ |
 | M9 | Ship | Polish, a11y, legacy removed, README write-up, video, zip | all | ☐ |
@@ -255,34 +263,12 @@ stable interface.
 | **M5 ∥ M6** | M5 is `web/**` only. M6 is telemetry, Dockerfiles, compose, and the parser call in `simulator.py` | The API contract (§8), which M4 froze | M5 |
 | **M7 ∥ M8** | M7 is sweeps/stats + new pages. M8 is `infra/**` + benchmark scripts | Sweeps API (M7.2) feeds M8's benchmark, so M8.1 runs last | M7 |
 
-M4 can't overlap with anything: it's where the sim and the jobs are joined, and it freezes the API that M5–M7 build on.
+The API contract (§8) is frozen as of M4; M5–M7 build on it.
 
-**Cut order if behind:** M8.2 kind → M7.5 sweep UI → M7.4 compare → M7.1 stats → M4.6 cancel.
-**Never cut:** M4.1–M4.5, M5, M6.1–M6.2.
+**Cut order if behind:** M8.2 kind → M7.5 sweep UI → M7.4 compare → M7.1 stats.
+**Never cut:** M5, M6.1–M6.2.
 
 ---
-
-### M4 — Live data path
-**In plain terms:** M3 stores results only after a run finishes. M4 makes them flow out *while* the run computes.
-The simulator hands each step to the worker as it's produced, the worker saves steps in batches and announces
-"new data", and a streaming endpoint pushes those steps to any listener. M4 also makes the simulator fast enough and
-general enough (any number of bodies) to be worth watching.
-**Before → after:** results only after completion → frames visible within ~100 steps of being computed · 5000
-iterations 1.78 s, slowing quadratically → ≥ 10× faster, growing linearly · 2 hardcoded bodies → 1–32 from a template.
-**Files:** `app/simulator.py`, `app/store.py`, `app/modsim.py`, `app/worker.py`, `app/api/runs.py`, `app/api/stream.py`,
-`app/presets.py`, `app/Dockerfile` (gunicorn), tests.
-
-| ID | What we'll do, concretely | Done when | Status |
-|---|---|---|---|
-| M4.1 | **A hook for each step.** `Simulator.simulate(iterations, on_frame=callback)` calls `callback(t_start, t_end, state)` once per committed step, in order. Nothing else changes for existing callers | Test checks call order and count | ☐ |
-| M4.2 | **Fix the slow store.** `QRangeStore` keeps records sorted by start time. A lookup binary-searches to the last record starting ≤ t and scans back only as far as a record could still cover t, instead of scanning everything. This applies to both `store[t]` and `store.before(t)`, which the simulator calls every step. Same interface, same doctests. The "before" timing is recorded first | 5000 iterations ≥ 10× faster, and 2000 → 5000 iterations takes ≤ 3× longer (linear, not quadratic) | ☐ |
-| M4.3 | **Any number of bodies.** Generalise M2's `body_state_managers(other)` to `body_state_managers(others)`, generating each body's queries for every other body X (`agent!(X).position`, `.velocity`, `.mass`), and build `sim_graph` from the scenario's agents instead of the fixed `agents` dict. `propagate_velocity` sums gravity from all of them at the half-step positions. The timestep becomes the minimum free-fall time over **all** pairs, so every body still computes the same dt and stays in lockstep | A 3-body figure-8 runs and keeps its shape. Energy test passes for 3 and 8 bodies | ☐ |
-| M4.4 | **Save steps as they happen.** The worker's `on_frame` buffers steps and every 100 does one `INSERT` of the batch plus `NOTIFY run_<id>` in the same transaction. Each frame gets a run-wide sequence number `seq`. `GET /runs/{id}/frames?from_t&to_t&agent&stride` returns a time range, thinned by `stride` for long runs, paginated | A 5000-step run never sits fully in worker memory. EXPLAIN shows the `(run_id, t_start)` index used | ☐ |
-| M4.5 | **Stream to listeners (SSE).** `GET /runs/{id}/stream` first replays stored frames after the client's `Last-Event-ID`, then `LISTEN`s for new-frame notifications and pushes each batch as an SSE event (`id: <seq>`). It sends `: keepalive` every 15 s and a final `done`/`error`. A disconnected client reconnects and resumes exactly where it left off. The API moves to gunicorn with threaded workers, since each open stream holds a thread | A test disconnects mid-run, reconnects with `Last-Event-ID`, and sees no gaps or duplicates | ☐ |
-| M4.6 | **Presets + cancel.** `GET /presets` serves ready-made scenarios: Earth–Moon (`DEFAULT_SCENARIO`), the 3-body figure-8 (published initial conditions), and a small inner solar system. `POST /runs/{id}/cancel` sets a flag the worker checks between batches | Presets match §8. A cancelled run stops within one batch with status `cancelled` | ☐ |
-
-**You verify:** start a long run, then `curl -N localhost:8000/runs/<id>/stream` and watch frames scroll by live.
-Ctrl-C and re-run with `-H 'Last-Event-ID: <n>'`: it continues from frame n.
 
 ### M5 — Live playback UI (the headline)
 **In plain terms:** the browser side of M4. Pick or build a scenario with any number of bodies, press Run, and land on
@@ -317,7 +303,7 @@ flamegraphs · debug server as root in ~1 GB images → gunicorn as a non-root u
 | M6.2 | **One trace per run, end to end.** The API saves the trace id on the run row (`traceparent`). The worker continues that trace and adds spans `sim.build`, `sim.step` (per batch) and `db.frames.insert` | A single trace shows POST → queue wait → simulation → inserts | ☐ |
 | M6.3 | **Faster simulator start-up.** Today every query spawns the Rust binary separately (20 spawns for 2 bodies, growing with every body added). The binary gains a batch mode (JSON array of queries in → JSON array of results out), and Python sends all unique queries in one call and caches them. Binary path via `QUERY_PARSER_BIN` | Build time stays flat as the body count grows (§11) | ☐ |
 | M6.4 | **Flamegraphs, before and after.** `make profile` runs a fixed scenario under `py-spy` and saves an SVG flamegraph to `files/perf/`. It's run on the original code (commit `e221a6f`, in a temporary worktree) and on the current code | §11 rows + images ready for the README | ☐ |
-| M6.5 | **Production containers.** API under gunicorn (no `--debug`), worker separate, healthchecks with `depends_on: service_healthy`. Images are multi-stage: Rust compiled in a builder, shipped on `python:3.12-slim` without compilers. A non-root `USER`. The web image serves a static build via unprivileged nginx. Hot-reload dev mode moves to a compose override (`make dev`) | `id -u` ≠ 0 in every container. Image sizes before/after in §11 | ☐ |
+| M6.5 | **Production containers.** API already on gunicorn since M4.5 (no `--debug`); worker separate, healthchecks with `depends_on: service_healthy`. Images are multi-stage: Rust compiled in a builder, shipped on `python:3.12-slim` without compilers. A non-root `USER`. The web image serves a static build via unprivileged nginx. Hot-reload dev mode moves to a compose override (`make dev`) | `id -u` ≠ 0 in every container. Image sizes before/after in §11 | ☐ |
 
 **You verify:** `docker compose --profile obs up`, run something, open Jaeger at `localhost:16686`, and click
 through one run's trace. Open the two flamegraphs side by side.
