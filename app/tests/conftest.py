@@ -19,7 +19,7 @@ sys.path.insert(0, str(APP_DIR))
 from app import create_app  # noqa: E402
 from db import make_engine  # noqa: E402
 
-TABLES = ("frames", "runs", "sweeps", "legacy_simulations")
+TABLES = ("frames", "runs", "sweeps")
 
 
 def migrate(engine: Engine, revision: str = "head", *, down: bool = False) -> None:

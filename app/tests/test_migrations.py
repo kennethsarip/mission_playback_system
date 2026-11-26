@@ -9,7 +9,7 @@ from sqlalchemy import Engine, inspect, text
 from db.models import Base
 from tests.conftest import migrate
 
-EXPECTED_TABLES = {"runs", "frames", "sweeps", "legacy_simulations", "alembic_version"}
+EXPECTED_TABLES = {"runs", "frames", "sweeps", "alembic_version"}
 
 
 def test_upgrade_head_creates_every_table(migrated_engine: Engine):
@@ -59,6 +59,15 @@ def test_0002_backfills_step_for_existing_frames(migrated_engine: Engine):
         migrate(migrated_engine)
         with migrated_engine.begin() as conn:
             conn.execute(text("DELETE FROM runs WHERE id = :r"), {"r": run_id})
+
+
+def test_0003_drops_the_legacy_table_and_its_downgrade_restores_it(migrated_engine: Engine):
+    assert "legacy_simulations" not in inspect(migrated_engine).get_table_names()
+    migrate(migrated_engine, "0002", down=True)
+    try:
+        assert "legacy_simulations" in inspect(migrated_engine).get_table_names()
+    finally:
+        migrate(migrated_engine)
 
 
 def test_downgrade_then_upgrade_round_trips(pg_url: str, migrated_engine: Engine):

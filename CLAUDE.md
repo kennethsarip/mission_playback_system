@@ -102,8 +102,8 @@ prototype pollution in lodash; CORS handling flaws in flask-cors.*
 ```
 app/                    Python backend
   app.py                create_app(): Flask factory, CORS, error handlers, blueprints
-  api/                  health.py · runs.py · sweeps.py · legacy.py (/simulation until M9.2) · schemas.py (Pydantic) · errors.py (Problem)
-  db/                   engine/session factory · models.py (runs, frames, sweeps, legacy_simulations)
+  api/                  health.py · runs.py · sweeps.py · stream.py · frames.py · presets.py · schemas.py (Pydantic) · errors.py (Problem)
+  db/                   engine/session factory · models.py (runs, frames, sweeps; legacy_simulations dropped by migration 0003)
   migrations/           Alembic (alembic.ini in app/); DATABASE_URL from env
   worker.py             `python -m worker`: claims queued runs (SKIP LOCKED), heartbeat, reclaim, runs the sim
   simulator.py          Sim runtime (build graph, run state managers, write store)
@@ -231,7 +231,6 @@ type Problem = { error: string; detail?: unknown };                             
 | `POST /sweeps` | `{base, param_path e.g. "agents.Body2.velocity.y", values: number[2..20], iterations?, seed?}` | `202 {id, run_ids}` (in `values` order) + `Location` · `422`: `param_path` must be `agents.<id>.mass` or `agents.<id>.position\|velocity.x\|y\|z` of an agent in `base`; `values` distinct; a value giving an invalid scenario → path `values.<i>`. All runs or none are created |
 | `GET /sweeps/{id}` | — | `200 {id, param_path, values, runs: RunSummary[]}`, `runs[i]` used `values[i]` · `404` |
 | `GET /sweeps/{id}/stream` | — | SSE: `event: runs` with `{runs: RunSummary[]}` (same order) on connect and whenever a run's status changes; `event: done` with `{}` once every run is finished; `: keepalive` every 15 s · `404`. One connection for the whole sweep (browsers allow ~6 per host); no `Last-Event-ID`, each `runs` event is the full state |
-| legacy `GET/POST /simulation` | upstream shape | Kept working until M9.2 |
 
 **SSE events:**
 - `event: status` with `{status}`, on connect and on every change.
@@ -309,7 +308,7 @@ the video, and produce the zip.
 | ID | What we'll do, concretely | Done when | Status |
 |---|---|---|---|
 | M9.1 | **Polish + accessibility.** Restyle to the references in `files/design/` (`ref-sedaro-simdevops.png`, `ref-c2-telemetry-dashboard.png`): dark near-black panels with thin borders, uppercase letter-spaced small-caps labels, monospace for values/IDs/timestamps, a teal/green accent with amber for warnings, dense grid of bordered chart panels. Consistent layout and spacing, responsive down to laptop widths, an automated axe accessibility check in the test suite | No axe violations on the main pages | ☐ |
-| M9.2 | **Remove legacy.** Delete `GET/POST /simulation`, its table (new migration), the old UI components and their tests | No references remain. CI green | ☐ |
+| M9.2 | **Remove legacy.** Delete `GET/POST /simulation`, its table (new migration), the old UI components and their tests | No references remain. CI green | ✅ |
 | M9.3 | **Final README.** What/why/results/decisions/what next/AI usage, with the evidence numbers and screenshots. Then a fresh-clone test: clone into a temp folder, `cp .env.example .env && make up`, run a scenario | A fresh clone works with one command | ☐ |
 | M9.4 | **Video + zip.** A ~5-minute script (problem → demo → architecture → evidence → trade-offs), recorded. `make dist` builds the zip from `git archive`, which excludes ignored files automatically | Zip has no `node_modules`/`target`/`__pycache__` | ☐ |
 
