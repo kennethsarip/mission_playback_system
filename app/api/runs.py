@@ -45,6 +45,7 @@ def run_summary(run: Run, progress: Progress) -> dict[str, Any]:
         "seed": run.seed,
         "sweep_id": str(run.sweep_id) if run.sweep_id else None,
         "progress": progress,
+        "stats": run.stats,
     }
 
 
@@ -53,7 +54,6 @@ def run_detail(run: Run, progress: Progress) -> dict[str, Any]:
         **run_summary(run, progress),
         "scenario": run.scenario,
         "error": run.error,
-        "stats": run.stats,
     }
 
 

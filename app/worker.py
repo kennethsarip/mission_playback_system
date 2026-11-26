@@ -48,6 +48,7 @@ from db.notify import RUNS_QUEUED, listen_url, notify
 from modsim import initial_state
 from settings import FRAME_BATCH_SIZE_DEFAULT, frame_batch_size
 from simulator import OnFrame, Simulator
+from stats import RunStats
 from store import QRangeStore
 from telemetry import (
     context_from_traceparent,
@@ -399,9 +400,12 @@ class Worker:
         frames: list[dict[str, Any]],
         status: RunStatus | None = None,
         error: str | None = None,
+        *,
+        stats: RunStats | None = None,
     ) -> None:
         """Insert a batch of frames, optionally set the final status, and notify listeners: one
-        transaction, only while this worker owns the run.
+        transaction, only while this worker owns the run. A run that ends here (by `status` or a
+        cancel) stores `stats` as of this batch, so they describe exactly the frames kept.
 
         The run row is locked first, so a concurrent reclaim either happens before (we see we
         lost the run and raise RunLost) or waits until this batch is in. A cancel request seen
@@ -429,7 +433,12 @@ class Worker:
                 conn.execute(
                     update(Run)
                     .where(Run.id == run_id)
-                    .values(status=status, error=error, finished_at=func.now())
+                    .values(
+                        status=status,
+                        error=error,
+                        finished_at=func.now(),
+                        stats=stats.result() if stats else None,
+                    )
                 )
             notify(conn, run_id, status.value if status else str(frames[-1]["seq"]))
         if stop:
@@ -462,20 +471,31 @@ class Worker:
 
     def _execute(self, run: ClaimedRun, span: Span) -> str:
         """Simulate, streaming frames out in batches. Returns the outcome for the trace."""
-        buffer = FrameBuffer(initial_state(run.scenario["agents"]), self.batch_steps)
+        init = initial_state(run.scenario["agents"])
+        buffer = FrameBuffer(init, self.batch_steps)
+        # Accumulated while streaming, so the run is never read back to compute them.
+        stats = RunStats(init)
         spans = RunSpans(self.tracer)
 
         def on_frame(t_start: float, t_end: float, state: dict) -> None:
             buffer.add(t_start, t_end, state)
+            stats.add(state)
             if buffer.full():
                 frames = buffer.take()
                 with spans.insert(len(frames)):
-                    self._commit(run.id, frames)
+                    self._commit(run.id, frames, stats=stats)
 
         def finish(status: RunStatus, error: str | None = None) -> None:
+            # A failed run's stats would describe a run that broke partway: leave them null.
             frames = buffer.take()
             with spans.insert(len(frames), last=True):
-                self._commit(run.id, frames, status, error)
+                self._commit(
+                    run.id,
+                    frames,
+                    status,
+                    error,
+                    stats=stats if status is RunStatus.SUCCEEDED else None,
+                )
 
         with Heartbeat(self.engine, run.id, self.worker_id, self.heartbeat_seconds):
             try:

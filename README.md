@@ -29,7 +29,7 @@ computed. Pause, drag the timeline, change speed, or tick **Follow live**. The A
 `POST /runs`, then `curl -N localhost:8000/runs/<id>/stream`. Add workers with `docker compose up --scale worker=3`.
 **Tracing:** `make obs` runs the same stack plus Jaeger, with tracing on. Open http://localhost:16686 and pick
 `sedaro-nano-worker`: each run is one trace, from the `POST` through the queue and every frame batch.
-⏳ Scaling workers, and kind/Kustomize instructions.
+⏳ Worker scaling benchmark.
 
 ## What changed and why
 Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HISTORY.md) has the detail of every completed milestone, and [`CLAUDE.md`](CLAUDE.md) §10 has the remaining plan.
@@ -74,6 +74,11 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
     flushes every 100 steps.
   - Runs can be cancelled (partial results are kept). Past runs can be paged by time range and thinned for
     long runs (`GET /runs/{id}/frames`).
+  - Each finished run carries **quality stats**: its energy drift (how far total energy wandered, i.e. how
+    accurate the integration was) and its closest approach between any two bodies. The worker accumulates them
+    as it streams, so the run is never read back to compute them.
+  - **Sweeps** (`POST /sweeps`): one scenario run 2–20 times with one parameter varied (e.g. the Moon's starting
+    speed). Every derived scenario is validated first, and all its runs are queued in one transaction, or none.
 - **Why it matters:** runs survive restarts, scale across workers, and can be queried by time range.
 
 ### Platform: CI, observability, security, deployment
@@ -107,6 +112,14 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
   playback clock drives the 3D trajectories and the speed and distance panels: play/pause, scrub, 0.25–8×, follow live.
   Restarting the API mid-run loses nothing (the stream resumes from `Last-Event-ID`). Scrubbing ahead of the data
   fetches just that window from `/frames`, and long runs load a thinned overview first.
+- **Run history** (`/runs`): every run, newest first, paged with the API's cursors. It shows status, bodies, created
+  time, iterations and the energy drift, with high drift flagged, and links each run to its playback.
+- **Compare** (`/compare?a=…&b=…`, or tick two runs in the history): both runs on one playback clock, at the same
+  simulation time whatever their step sizes, with run B drawn dashed over run A.
+- **Sweeps** (tick "Run as a sweep" in the builder): pick an agent's field and a range or a list of values, launch,
+  and watch `/sweeps/:id` fill in. Each value gets a trajectory thumbnail, and energy drift and closest approach are
+  charted against the value. The page follows every run over **one** SSE connection (`GET /sweeps/{id}/stream`),
+  and "Compare extremes" opens the first and last values on one clock.
 - **How:** frames go into per-agent typed arrays indexed by step, outside React state. Writes by step can't
   duplicate, and a burst of batches costs one render per screen refresh. Paths are thinned to ≤ 1,500 points per body.
   With 8 bodies × 5,000 steps the page holds ~57 fps (headless Chrome, software WebGL).
@@ -118,7 +131,7 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
 - **Server-Sent Events, not WebSockets.** Data flows one way. SSE gives resume-after-reconnect (`Last-Event-ID`) for free.
 - **Postgres as both store and job queue** (`SKIP LOCKED`, `LISTEN/NOTIFY`). One dependency, and queue state is transactional with run state. A dedicated broker would only pay off at much higher throughput.
 - **Batched query parsing instead of a native extension.** One parser process per simulation build (was one per query) gives a 16–122× faster build without changing the build system (no PyO3).
-- **Kustomize on kind for clustering.** Reviewers can run it locally for free, unlike cloud Terraform.
+- **Scale with Compose, Kubernetes later.** Workers scale with `docker compose up --scale worker=N`. Kubernetes manifests (Kustomize on kind) were planned and then deferred for time; see below.
 - **Basic security in scope:** non-root, minimal containers and dependency audits in CI. A full threat model is future work.
 
 ## Results
@@ -139,6 +152,13 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
 Every number links back to a command in [`BUILT_HISTORY.md`](BUILT_HISTORY.md) (completed milestones) or [`CLAUDE.md`](CLAUDE.md) §11 (original-code baseline).
 
 ## What I'd do with more time ⏳
+- **Faster frame writes.** Writing frames is now most of a run's time: 85 % of a 5,000-step run goes to inserting
+  them (723 of 851 ms), against 14 % simulating. A quick prototype ruled out commit latency and found Postgres `COPY`
+  only ~20 % faster, so the cost is mostly Python-side (building rows, JSON). Next step: profile the insert path,
+  then fix what it shows.
+- **Kubernetes on kind.** Kustomize manifests: two API replicas behind a Service with a `/healthz` readiness check,
+  N workers, Postgres as a StatefulSet, Jaeger, and config in a ConfigMap/Secret. The demo would kill pods mid-run
+  and show runs still finishing. The heartbeat/reclaim logic (M3) already handles a dead worker.
 
 ## Tools & AI usage ⏳
 Built with Claude Code. [`CLAUDE.md`](CLAUDE.md) is the build guide the agent works from: the architecture, the

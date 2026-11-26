@@ -85,3 +85,14 @@ export function cubeRanges(bounds: RunBuffer['bounds']): [number, number][] | nu
     return [mid - pad, mid + pad];
   });
 }
+
+/** The box around several buffers' boxes (null ones ignored), so overlaid runs share axes. */
+export function unionBounds(all: RunBuffer['bounds'][]): RunBuffer['bounds'] {
+  const boxes = all.filter((b) => b !== null);
+  if (!boxes.length) return null;
+  const axes = [0, 1, 2] as const;
+  return {
+    min: axes.map((i) => Math.min(...boxes.map((b) => b.min[i]))) as [number, number, number],
+    max: axes.map((i) => Math.max(...boxes.map((b) => b.max[i]))) as [number, number, number],
+  };
+}

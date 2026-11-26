@@ -52,7 +52,7 @@ string in SQLite, and the browser fetches that blob afterwards. Nothing is visib
  ┌──────▼─ Worker process(es) ──────────────────────┴────────────────┐
  │ runs the Simulator (Python physics + Rust query parser)           │
  └───────────────────────────────────────────────────────────────────┘
- Around everything: CI on every push · OpenTelemetry traces in Jaeger · hardened containers · kind cluster
+ Around everything: CI on every push · OpenTelemetry traces in Jaeger · hardened containers
 ```
 **Why each layer exists:** the worker tier gets simulations out of the HTTP request (and scales horizontally) ·
 frames in rows make runs queryable by time range and streamable · SSE gets data to the browser as it's computed ·
@@ -94,7 +94,7 @@ prototype pollution in lodash; CORS handling flaws in flask-cors.*
 | Observability | OpenTelemetry → Jaeger (opt-in compose profile); `py-spy` flamegraphs | Evidence for the performance claims |
 | CI | GitHub Actions (checkout/setup-node/setup-uv v7, Node 24 LTS for the web job and image build): python, rust, web, docker, audit jobs. Python tools: pytest 9, ruff 0.17, pip-audit 2.10 | Production-MR quality bar |
 | Security | Non-root slim multi-stage images (since M6.5: read-only root FS, all capabilities dropped, `no-new-privileges`, static web on `nginx-unprivileged`); `pip-audit`/`npm audit`/`cargo audit` + Dependabot | Cheap, visible wins. A full threat model is future work |
-| Clustering | Docker Compose `--scale worker=N`; Kustomize manifests on `kind` | Reviewers can run it locally. kind is first to cut |
+| Clustering | Docker Compose `--scale worker=N` | Reviewers can run it locally. Kubernetes (Kustomize on kind) is deferred to future work (§10) for time scope |
 | Local tooling | `uv` for Python (host has 3.14: **always pin 3.12**), cargo, npm, Docker. Python deps: pip-tools layout, `requirements*.in` → `uv pip compile --universal` → pinned `requirements*.txt` (M6) | Reproducible installs, and Dependabot's `pip` ecosystem understands the layout |
 
 ## 5. Repo map
@@ -102,7 +102,7 @@ prototype pollution in lodash; CORS handling flaws in flask-cors.*
 ```
 app/                    Python backend
   app.py                create_app(): Flask factory, CORS, error handlers, blueprints
-  api/                  health.py · runs.py · legacy.py (/simulation until M9.2) · schemas.py (Pydantic) · errors.py (Problem)
+  api/                  health.py · runs.py · sweeps.py · legacy.py (/simulation until M9.2) · schemas.py (Pydantic) · errors.py (Problem)
   db/                   engine/session factory · models.py (runs, frames, sweeps, legacy_simulations)
   migrations/           Alembic (alembic.ini in app/); DATABASE_URL from env
   worker.py             `python -m worker`: claims queued runs (SKIP LOCKED), heartbeat, reclaim, runs the sim
@@ -120,15 +120,16 @@ app/                    Python backend
   gunicorn.conf.py      API server: gthread workers (each SSE stream holds a thread)
   telemetry.py          OpenTelemetry: per-app TracerProvider, Flask + per-engine SQL spans (off unless OTLP endpoint set),
                         W3C traceparent in/out so the worker continues the POST's trace
-  (planned) stats.py
+  stats.py              Run quality stats (energy drift, closest approach), accumulated by the worker per step (pure)
 queries/                Rust query parser: LALRPOP grammar → JSON AST on stdout
 web/src/                React app. config.ts holds API_URL from VITE_API_URL · routes.ts · index.tsx (router)
   api/                  types.ts (mirrors §8) · client.ts (the only HTTP code; errors → ApiError/Problem)
-  scenario/draft.ts     builder form model: validation, 422 placement (pure)
-  playback/             runBuffer.ts (frames by step, outside React) · clock.ts (pure) · series.ts (thinning, derived values)
-  hooks/                useScenarioBuilder · useRunStream (SSE) · useBufferVersion · usePlaybackClock · useRunPlayback · useThrottled
-  pages/                ScenarioBuilderPage (/) · PlaybackPage (/runs/:id)
-  components/           AgentFields · TextInput · PlaybackControls · TrajectoryPlot · TimeSeriesPlot
+  scenario/draft.ts     builder form model: validation, 422 placement (pure) · sweep.ts: the builder's sweep option (pure)
+  playback/             runBuffer.ts (frames by step, outside React) · clock.ts (pure; mergeTimelines puts runs on one clock) · series.ts (thinning, derived values) · thumbnail.ts (SVG x–y paths)
+  history/format.ts     run-list display rules: drift formatting + HIGH_DRIFT threshold, body labels (pure)
+  hooks/                useScenarioBuilder · useRunStream (SSE) · useBufferVersion · usePlaybackClock · useRunPlayback (useRunSource + useRunCursor per run) · useComparePlayback (two runs, one clock) · useThrottled · useRunHistory (cursor pages) · useSweep (sweep stream + thumbnails)
+  pages/                ScenarioBuilderPage (/) · HistoryPage (/runs) · PlaybackPage (/runs/:id) · ComparePage (/compare?a&b) · SweepPage (/sweeps/:id)
+  components/           AgentFields · TextInput · PlaybackControls · TrajectoryPlot (layers: one per run) · TimeSeriesPlot · StatusBadge · CompareRunCard · SweepFields · SweepRunCard · SweepThumbnail · StatPlot
   test/                 FakeEventSource for hook/page tests
 scripts/worktree.sh     Creates a worktree for a parallel step (§12)
 docker-compose.dev.yml  `make dev` override: source mounts, gunicorn --reload, Vite dev server
@@ -140,7 +141,6 @@ Makefile                lint / test / audit / check / fmt / up (§6)
 BUILT_HISTORY.md        Merged milestones + dependency updates: decisions, findings, evidence (template inside)
 files/perf/             Flamegraphs (.svg) + collapsed stacks (.folded) from `make profile`
 files/design/           Visual references for M9.1 (font/colour/layout target); not shipped in the UI
-(planned) infra/k8s/
 ```
 
 ## 6. Commands
@@ -206,9 +206,11 @@ type Scenario = { agents: Record<string, AgentInit> };                          
 type RunStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
 type RunSummary = { id: string; status: RunStatus; created_at: string; started_at: string|null; finished_at: string|null;
   agent_ids: string[]; iterations: number; seed: number; sweep_id: string|null;
-  progress: { frames_written: number; t_max: number|null } };
-type Run = RunSummary & { scenario: Scenario; error: string|null;
-  stats: { energy_drift_rel: number; closest_approach: { agents: [string, string]; distance: number; t: number } } | null };
+  progress: { frames_written: number; t_max: number|null };
+  stats: { energy_drift_rel: number; closest_approach: { agents: [string, string]; distance: number; t: number } | null } | null };
+type Run = RunSummary & { scenario: Scenario; error: string|null };
+// stats (in the summary since M7.3, so lists can rank runs): set when a run succeeds or is cancelled (over the frames kept), null while running or if it failed.
+// energy_drift_rel = |E_end − E0| / |E0| (absolute change if E0 = 0). closest_approach is null for a single body.
 type Frame = { seq: number; agent_id: string; step: number; t_start: number; t_end: number; state: AgentInit & { time: number; timeStep: number } };
 type Problem = { error: string; detail?: unknown };                              // body of every 4xx/5xx
 // 422 detail: { path: string; message: string }[], path dotted, e.g. "scenario.agents.Moon.mass" (".[key]" = the ID itself).
@@ -224,8 +226,9 @@ type Problem = { error: string; detail?: unknown };                             
 | `GET /runs/{id}/frames` | `?after_seq&from_t&to_t&agent&stride=1..1000&limit=1..10000 (5000)` | `200 {frames: Frame[], next_seq}` ordered by `seq`. Pass `next_seq` back as `after_seq`; `null` = no more. Time filters apply to `t_end`; `stride` keeps steps where `step % stride == 0` · `404` |
 | `GET /runs/{id}/stream` | optional `Last-Event-ID` header | SSE (below) |
 | `POST /runs/{id}/cancel` | — | `202 RunSummary`. Queued → `cancelled` at once; running → stops within one batch; finished → no-op · `404` |
-| `POST /sweeps` | `{base, param_path e.g. "agents.Body2.velocity.y", values: number[2..20], iterations?, seed?}` | `202 {id, run_ids}` · `422` |
-| `GET /sweeps/{id}` | — | `200 {id, param_path, values, runs: RunSummary[]}` |
+| `POST /sweeps` | `{base, param_path e.g. "agents.Body2.velocity.y", values: number[2..20], iterations?, seed?}` | `202 {id, run_ids}` (in `values` order) + `Location` · `422`: `param_path` must be `agents.<id>.mass` or `agents.<id>.position\|velocity.x\|y\|z` of an agent in `base`; `values` distinct; a value giving an invalid scenario → path `values.<i>`. All runs or none are created |
+| `GET /sweeps/{id}` | — | `200 {id, param_path, values, runs: RunSummary[]}`, `runs[i]` used `values[i]` · `404` |
+| `GET /sweeps/{id}/stream` | — | SSE: `event: runs` with `{runs: RunSummary[]}` (same order) on connect and whenever a run's status changes; `event: done` with `{}` once every run is finished; `: keepalive` every 15 s · `404`. One connection for the whole sweep (browsers allow ~6 per host); no `Last-Event-ID`, each `runs` event is the full state |
 | legacy `GET/POST /simulation` | upstream shape | Kept working until M9.2 |
 
 **SSE events:**
@@ -270,60 +273,43 @@ then sends `done`. Clients dedupe by `seq`.
 ## 10. Build plan
 
 Completed milestones are moved out of this section into [`BUILT_HISTORY.md`](BUILT_HISTORY.md) when they merge
-(M0–M6 and T1 so far). What remains is below. Each milestone ends with something that works end-to-end, is built on
+(M0–M7 and T1 so far). What remains is below. Each milestone ends with something that works end-to-end, is built on
 branch `m<N>-<slug>`, and merges to `main` via a PR with green CI. Status: ☐ todo · ◐ in progress · ✅ done.
 
 | # | Milestone | Working result at the end | Depends on | Status |
 |---|---|---|---|---|
-| M7 | History, compare, sweeps | Browse past runs, overlay two, run a parameter sweep | M5 | ☐ |
-| M8 | Scale | Multiple workers benchmarked; kind cluster survives killed pods *(first to cut)* | M6 | ☐ |
+| M8 | Scale | Multiple workers benchmarked: one sweep, 1 worker vs 4 *(first to cut)* | M6, M7 | ☐ |
 | M9 | Ship | Polish, a11y, legacy removed, README write-up, video, zip | all | ☐ |
 
-**What can run in parallel** (two worktrees, §12): only pairs that touch **disjoint files** and meet at a
-stable interface.
+**What can run in parallel:** nothing left. M8 and M9 both touch the README and M9 polishes M8's output, so they
+run in order.
 
-| Pair | Why it's safe | Meeting point | Merge first |
-|---|---|---|---|
-| **M7 ∥ M8** | M7 is sweeps/stats + new pages. M8 is `infra/**` + benchmark scripts | Sweeps API (M7.2) feeds M8's benchmark, so M8.1 runs last | M7 |
+The API contract (§8) is frozen as of M7 (which added `stats` to `RunSummary`, sweeps and the sweep stream).
 
-The API contract (§8) is frozen as of M4; M7 builds on it.
-
-**Cut order if behind:** M8.2 kind → M7.5 sweep UI → M7.4 compare → M7.1 stats.
-**Never cut:** nothing left: M3–M6 are done.
+**Cut order if behind:** M8.1 benchmark (all of M8).
+**Never cut:** nothing left: M3–M7 are done.
 
 ---
 
-### M7 — History, compare, sweeps
-**In plain terms:** turns single runs into analysis. A history page lists past runs with a quality score. You can
-put two runs side by side on one clock, or launch a *sweep*: the same scenario run several times with one parameter
-varied (e.g. the Moon's starting speed), with the results compared. This is a small step toward Sedaro's
-"studies".
-**Files:** `app/stats.py`, `app/worker.py`, `app/api/sweeps.py`, `web/src/pages/` (history, compare, sweep).
-
-| ID | What we'll do, concretely | Done when | Status |
-|---|---|---|---|
-| M7.1 | **Run quality stats.** A pure function computes energy drift (total energy at start vs end, a numerical-accuracy score) and the closest approach between any two bodies. The worker accumulates it while streaming, so it never reloads the run, and stores it on the run | Tested against a 2-body case with a known answer | ☐ |
-| M7.2 | **Sweeps API.** `POST /sweeps` takes a base scenario, a parameter path such as `agents.Moon.velocity.y`, and 2–20 values, and creates one run per value in a single transaction (all or nothing). `GET /sweeps/{id}` returns them | An unknown parameter path → 422, and no runs are created | ☐ |
-| M7.3 | **History page** (`/runs`). A paginated table: status, bodies, created, iterations, energy drift, link to playback | Empty, loading and error states all handled | ☐ |
-| M7.4 | **Compare** (`/compare?a=…&b=…`). Two streams driven by one playback clock, trajectories overlaid in different styles | The two runs stay in sync while scrubbing | ☐ |
-| M7.5 | **Sweep UI.** Pick a parameter from the scenario's fields, enter values (or a start/stop/count helper), launch, then see small trajectory thumbnails per value plus a chart of a stat vs the parameter | Works on a 5-value sweep | ☐ |
-
-**You verify:** sweep the Moon's starting speed over 5 values, open the history, compare the two extremes.
-
 ### M8 — Scale *(first to cut)*
-**In plain terms:** shows the worker design really scales and survives failures. First, a benchmark: the same
-20-run sweep with 1 worker vs 4. Second, the whole system on a local Kubernetes cluster (kind), where we kill
-pieces on purpose and show runs still finish.
-**Files:** `infra/k8s/**`, `scripts/kind-up.sh`, `scripts/bench_sweep.sh`, and for M8.0 `app/worker.py` (frame
-writes only) + `files/perf/`.
+**In plain terms:** shows the worker design really scales: the same 20-run sweep with 1 worker vs 4.
+**Files:** `scripts/bench_sweep.sh`.
 
 | ID | What we'll do, concretely | Done when | Status |
 |---|---|---|---|
-| M8.0 | **Faster frame writes.** M6.2's trace: a 5,000-step run spends 85% of `run.execute` in `db.frames.insert` (723 of 851 ms) and 14% simulating. A prototype ruled out commit latency (`synchronous_commit = off`: no gain) and found `COPY` only ~20% faster, so the time is mostly Python-side (building rows, JSON). Profile the insert path with py-spy first, then fix what it shows. Same transaction, ownership check and NOTIFY per batch | Profile before/after in `files/perf/`; `db.frames.insert` share of a 5,000-step run before/after in §11 | ☐ |
 | M8.1 | **Worker scaling benchmark.** `scripts/bench_sweep.sh` submits a 20-run sweep and times it until all finish, with `docker compose up --scale worker=1` vs `=4`. Workers are separate processes, so Python's GIL doesn't limit them | §11 row with both times | ☐ |
-| M8.2 | **Kubernetes on kind.** Kustomize manifests: API ×2 behind a Service (ready only when `/healthz` passes), worker ×N, Postgres as a StatefulSet with a volume, Jaeger, config in ConfigMap/Secret. `scripts/kind-up.sh` creates the cluster, loads the images and applies everything | Deleting an API pod doesn't break the UI. Deleting a worker mid-run → another worker finishes the run | ☐ |
 
-**You verify:** `scripts/kind-up.sh`, start a run, `kubectl delete pod <worker>`, and watch the run still succeed.
+**You verify:** `scripts/bench_sweep.sh`, and compare the two times it prints.
+
+### Future work (not in this project)
+Decided 2026-11-25: out of scope for this take-home's time budget. Kept with their plans and evidence, so they can
+be picked up as-is. Listed in the README's "What I'd do with more time". Don't start them without the developer's
+go-ahead.
+
+| ID | What, concretely | Done when |
+|---|---|---|
+| F1 (was M8.0) | **Faster frame writes.** M6.2's trace: a 5,000-step run spends 85% of `run.execute` in `db.frames.insert` (723 of 851 ms) and 14% simulating. A prototype ruled out commit latency (`synchronous_commit = off`: no gain) and found `COPY` only ~20% faster, so the time is mostly Python-side (building rows, JSON). Profile the insert path with py-spy first, then fix what it shows. Same transaction, ownership check and NOTIFY per batch | Profile before/after in `files/perf/`; `db.frames.insert` share of a 5,000-step run before/after in §11 |
+| F2 (was M8.2) | **Kubernetes on kind.** Kustomize manifests: API ×2 behind a Service (ready only when `/healthz` passes), worker ×N, Postgres as a StatefulSet with a volume, Jaeger, config in ConfigMap/Secret. `scripts/kind-up.sh` creates the cluster, loads the images and applies everything | Deleting an API pod doesn't break the UI. Deleting a worker mid-run → another worker finishes the run |
 
 ### M9 — Ship
 **In plain terms:** finish and package. Make it look good, remove the old code paths, write the final README, record
@@ -355,7 +341,7 @@ Append rows; never edit old ones. The rows below are the original code's baselin
 
 - **Sequential by default.** One milestone at a time, on branch `m<N>-<slug>` off `main`. Commit per task. At the end:
   push, open a PR on `origin`, wait for CI green (M1+), merge to `main`, then start the next milestone from `main`.
-- **Parallel only for the pairs in §10's parallel table** (M7 ∥ M8), and only when the developer
+- **Parallel only for the pairs in §10's parallel table** (none remain after M7), and only when the developer
   chooses to. Create a second worktree with `scripts/worktree.sh <slot 1-4> <branch>` (it sets unique ports and a
   compose project name in that worktree's `.env`). Open it in its own VS Code window and run `claude` there. Each side
   edits only the files listed for its milestone. Merge the earlier-numbered one first, then rebase the other.

@@ -72,3 +72,18 @@ export function setFollowLive(state: ClockState, on: boolean, line: Timeline): C
 export function rateFor(initialStepLength: number | null): number {
   return initialStepLength && initialStepLength > 0 ? initialStepLength * STEPS_PER_SECOND : 1;
 }
+
+/**
+ * One timeline for several runs on one clock (compare): it spans every run, ends only when every
+ * run has, and plays at the pace of the run with the finest initial steps, so none of them skips
+ * detail. A run past its own end keeps showing its last state.
+ */
+export function mergeTimelines(parts: { line: Timeline; stepLength: number | null }[]): Timeline {
+  const known = parts.map((p) => p.stepLength).filter((l): l is number => l !== null && l > 0);
+  return {
+    start: Math.min(...parts.map((p) => p.line.start)),
+    frontier: Math.max(...parts.map((p) => p.line.frontier)),
+    finished: parts.every((p) => p.line.finished),
+    rate: rateFor(known.length ? Math.min(...known) : null),
+  };
+}

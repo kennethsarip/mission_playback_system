@@ -2,37 +2,49 @@ import { useMemo } from 'react';
 import Plot from 'react-plotly.js';
 import { agentColor } from 'playback/colors';
 import type { RunBuffer } from 'playback/runBuffer';
-import { cubeRanges, path, sampleSteps } from 'playback/series';
+import { cubeRanges, path, sampleSteps, unionBounds } from 'playback/series';
 
-type Props = { buffer: RunBuffer; step: number; version: number };
+/** One run drawn on the plot. `label` prefixes its legend names when several runs share it. */
+export type TrajectoryLayer = { buffer: RunBuffer; step: number; label?: string };
+type Props = { layers: TrajectoryLayer[]; version: number };
 
 const DARK = { paper_bgcolor: 'rgba(0,0,0,0)', font: { color: '#ccc' } };
+/** Overlaid runs keep each body's colour and differ in line and marker style. */
+const LAYER_STYLES = [
+  { dash: 'solid', symbol: 'circle' },
+  { dash: 'dash', symbol: 'diamond' },
+] as const;
 
-/** Each body's path up to the cursor, and a dot where it is at the cursor. */
-export default function TrajectoryPlot({ buffer, step, version }: Props) {
+/** Each body's path up to the cursor, and a dot where it is at the cursor, for every layer. */
+export default function TrajectoryPlot({ layers, version }: Props) {
   const { data, ranges } = useMemo(() => {
-    void version; // the buffer is mutable; version says when it changed
-    const steps = sampleSteps(buffer, step);
-    const paths = buffer.agentIds.map((id, i) => ({
-      type: 'scatter3d' as const,
-      mode: 'lines' as const,
-      name: id,
-      legendgroup: id,
-      line: { color: agentColor(i), width: 3 },
-      ...path(buffer.series[i], steps),
-    }));
-    const now = steps.at(-1);
-    const dots = buffer.agentIds.map((id, i) => ({
-      type: 'scatter3d' as const,
-      mode: 'markers' as const,
-      name: id,
-      legendgroup: id,
-      showlegend: false,
-      marker: { color: agentColor(i), size: 5 },
-      ...path(buffer.series[i], now === undefined ? [] : [now]),
-    }));
-    return { data: [...paths, ...dots], ranges: cubeRanges(buffer.bounds) };
-  }, [buffer, step, version]);
+    void version; // the buffers are mutable; version says when one changed
+    const traces = layers.flatMap(({ buffer, step, label }, layer) => {
+      const style = LAYER_STYLES[layer % LAYER_STYLES.length];
+      const steps = sampleSteps(buffer, step);
+      const now = steps.at(-1);
+      const name = (id: string) => (label ? `${label} · ${id}` : id);
+      const paths = buffer.agentIds.map((id, i) => ({
+        type: 'scatter3d' as const,
+        mode: 'lines' as const,
+        name: name(id),
+        legendgroup: name(id),
+        line: { color: agentColor(i), width: 3, dash: style.dash },
+        ...path(buffer.series[i], steps),
+      }));
+      const dots = buffer.agentIds.map((id, i) => ({
+        type: 'scatter3d' as const,
+        mode: 'markers' as const,
+        name: name(id),
+        legendgroup: name(id),
+        showlegend: false,
+        marker: { color: agentColor(i), size: 5, symbol: style.symbol },
+        ...path(buffer.series[i], now === undefined ? [] : [now]),
+      }));
+      return [...paths, ...dots];
+    });
+    return { data: traces, ranges: cubeRanges(unionBounds(layers.map((l) => l.buffer.bounds))) };
+  }, [layers, version]);
 
   const axis = (title: string, range?: [number, number]) => ({
     title: { text: title },

@@ -7,7 +7,7 @@ from flask import Flask
 from flask_cors import CORS
 from opentelemetry.sdk.trace import TracerProvider
 
-from api import close_db_session, frames, health, legacy, presets, runs, stream
+from api import close_db_session, frames, health, legacy, presets, runs, stream, sweeps
 from api.errors import register_error_handlers
 from db import make_engine, make_session_factory
 from settings import frame_batch_size
@@ -42,6 +42,6 @@ def create_app(
     app.teardown_appcontext(close_db_session)
 
     register_error_handlers(app)
-    for blueprint in (health.bp, presets.bp, runs.bp, frames.bp, stream.bp, legacy.bp):
+    for blueprint in (health.bp, presets.bp, runs.bp, sweeps.bp, frames.bp, stream.bp, legacy.bp):
         app.register_blueprint(blueprint)
     return app

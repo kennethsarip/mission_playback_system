@@ -49,6 +49,23 @@ describe('api client', () => {
     });
   });
 
+  it('creates a sweep by POSTing JSON, and gets and streams one at its paths', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(202, { id: 's1', run_ids: ['r1', 'r2'] }));
+    const body = { base: SCENARIO, param_path: 'agents.A.mass', values: [1, 2], iterations: 10 };
+    expect(await api.createSweep(body)).toEqual({ id: 's1', run_ids: ['r1', 'r2'] });
+    const [url, init] = lastCall();
+    expect([url, init?.method, init?.headers]).toEqual([
+      `${API_URL}/sweeps`,
+      'POST',
+      { 'Content-Type': 'application/json' },
+    ]);
+    expect(JSON.parse(init?.body as string)).toEqual(body);
+    fetchMock.mockResolvedValue(jsonResponse(200, {}));
+    await api.getSweep('s/1');
+    expect(lastCall()[0]).toBe(`${API_URL}/sweeps/s%2F1`);
+    expect(api.sweepStreamUrl('s1')).toBe(`${API_URL}/sweeps/s1/stream`);
+  });
+
   it('gets a run, lists runs and cancels a run at their paths', async () => {
     fetchMock.mockImplementation(() => Promise.resolve(jsonResponse(200, {})));
     await api.getRun('r1');
