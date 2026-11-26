@@ -29,15 +29,13 @@
 
 {\LARGE\bfseries Sedaro Nano: Live Mission Playback}
 
-I built a simulation platform on top of Sedaro Nano that runs each simulation as a background job and sends its
-results to the browser as they are computed, instead of running the whole simulation inside a single web request. I decided to spend more than the expected 6 hours, about 1 to 2 hours planning and 8 to
-10 hours building with breaks in between, because I enjoyed building this project and wanted a deliverable I was
-happy with. I set the scope, made the architectural decisions and reviewed every phase of the work. I used \textbf{Claude Code}
-to write the code, tests and documentation, and I checked its claims along the way.
+I turned Sedaro Nano into a simulation platform that runs each simulation as a background job and sends its
+results to the browser as they are computed, instead of running the whole simulation inside a single web request.
+I built it in about 1 to 2 hours of planning and 8 to 10 hours of building, with breaks in between, which was
+longer than the 6 hours initially planned so that I could complete a deliverable I was happy with.
 
 This write-up explains the key changes, why I made them, the tools I used and how I built the project with
-Claude Code.
-\texttt{README.md} covers how to run the project, the measured results and what I would do next.
+Claude Code. \texttt{README.md} covers how to run the project, the measured results and what I would do next.
 
 \section{Live Mission Playback}
 The headline feature lets a user set up a scenario of up to \textbf{32 bodies under real physics}, play it back
@@ -179,14 +177,16 @@ over several unrelated improvements, so that every change below serves the same 
 
 \section{How I built it with Claude Code}
 \begin{itemize}
+\item I set the scope, made the architectural decisions and reviewed every phase of the work. \textbf{Claude Code}
+  wrote the code, tests and documentation, and I checked its claims along the way.
 \item I spent the planning time reading the code, choosing the feature and writing a build guide,
   \texttt{CLAUDE.md}, that Claude Code read at the start of every session. It held the architecture, the decisions
   already made, the plan and the rules, so my decisions carried over between sessions.
 \item I built in \textbf{ten phases}, ordered so that each one could be checked. CI and tests came first, then
   correct physics, then the data path from the database up to the interface, then profiling and hardening, and
   visual polish last.
-\item Claude Code wrote each phase, and each phase ended in a \textbf{pull request that I reviewed} by reading the
-  diff and its evidence. I merged only when CI passed.
+\item Each phase ended in a \textbf{pull request that I reviewed} by reading the diff and its evidence, and I
+  merged only when CI passed.
 \item Two rules kept the work honest. Every test had to be \textbf{shown to fail} when the behaviour it covers
   breaks, and every number needed the \textbf{command that produced it}. Re-measuring caught several of Claude
   Code's figures that did not hold up.
