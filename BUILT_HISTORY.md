@@ -442,6 +442,7 @@ Measured from `app/` with `uv run --python 3.12 --with numpy`, running
 | 2026-11-24 | simulate 500 / 2000 / 5000 steps | 0.03 / 0.31 / 1.78 s | 0.04 / 0.39 / 1.88 s (store still quadratic) |
 | 2026-11-24 | Build, warm, 5 runs | 0.08–0.10 s, 20 parser calls | 0.06–0.08 s, 20 parser calls |
 | 2026-11-24 | Tests | 4 pytest, 1 cargo | **14 pytest, 2 cargo** |
+| 2026-11-25 | Correction to the separation row: 0.98–142 is the Moon's distance from the origin while Earth drifts off, not from Earth (re-measured on `e221a6f`, see `CLAUDE.md` §11) | separation 57.90–74.36 (original defaults: Moon mass 0.123); Earth moves 74.85 from its start | 61.07–66.59 (unchanged); Earth moves at most 5.75 (the default start's small net momentum) |
 
 **Re-verify:** `make test` (see `app/tests/test_sim_physics.py`).
 

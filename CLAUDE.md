@@ -64,7 +64,7 @@ the playback clock lets users control time · tracing and profiles *prove* the s
 |---|---|---|---|
 | Physics | Body1's velocity is bound to `identity`, so it ignores gravity (tutorial bug, `app/query_tutorial.md`) | Body1 moves in a straight line, y 0 → −74.85 | ✅ M2.1 |
 | Physics | `timestep_manager` always returns `100`. The `0.01` set in `app.py` is never used | The only step size is 100: ~29 steps per orbit | ✅ M2.2 |
-| Physics | Semi-implicit Euler at dt=100 | Body2 orbit radius swings 0.98–142 (should stay ~60) | ✅ M2.3 |
+| Physics | Semi-implicit Euler at dt=100 | Energy error 8.7 % over 17 orbits; Earth–Moon separation 57.9–74.4 (the 0.98–142 first logged in §11 is Body2's distance from the origin) | ✅ M2.3 |
 | Physics | Body2 mass: form `0.0123` vs backend `0.123` | Two sources of truth | ✅ M2.4 |
 | Physics | `simulate()` reads the universe at `t - 0.001` (magic epsilon) | Snapshot reads across agents are ambiguous | ✅ M2.5 |
 | Parser | Grammar regex `[a-zA-z0-9]` (`A-z` also matches `` [\]^_` ``) | `queries/src/grammar.lalrpop` | ✅ M2.6 |
@@ -330,6 +330,7 @@ Append rows; never edit old ones. The rows below are the original code's baselin
 | 2026-11-24 | `e221a6f` | Python vulnerabilities | `cd app && uvx --python 3.12 pip-audit -r requirements.txt` | 3 (flask-cors 5.0.1 → 6.0.0) |
 | 2026-11-25 | `780f31a` | M8.0 starting point: 51 batches × 200 frames (one 5,000-step 2-body run), 3 rounds | prototype script in the chore PR description, throwaway DB on the dev Postgres | SQLAlchemy batched `INSERT` 585 / 710 / 800 ms · `COPY` 502 / 538 / 644 ms · `INSERT` + `synchronous_commit = off` 656 / 760 / 910 ms (noisy; no clear commit-latency cost) |
 | 2026-11-25 | `780f31a` | `import store` time, best of 5 (warm) | `python -c "import time;t=time.perf_counter();import store;…"` | 14.0 ms (doctest imported at module level) → **0.6 ms** |
+| 2026-11-25 | `e221a6f` | correction (write-up): the "Body2 orbit radius 0.98–142.0" row above is Body2's distance from the **origin** while Body1 drifts off, not the Earth–Moon separation | `git archive e221a6f app` into a temp folder, `Simulator(store=s, init=data).simulate(500)`, pair Body1/Body2 states at equal `time` (snippet in the PR description) | Earth–Moon separation **57.90–74.36** (original defaults, Moon mass 0.123); Body1 moves 74.85 from its start; max energy error 8.7 % (re-verified) |
 
 ## 12. Working process
 
