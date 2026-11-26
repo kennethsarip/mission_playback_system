@@ -9,7 +9,7 @@ POSTGRES_PASSWORD ?= sedaro
 
 PY := uv run --quiet --no-project --python 3.12 --with-requirements requirements.txt --with-requirements requirements-dev.txt
 
-.PHONY: check lint test audit build up dev down fmt profile lock obs check-images demo dist writeup writeup-data lint-py lint-rust lint-web test-py test-rust test-web parser db
+.PHONY: check lint test audit build up dev down fmt profile lock obs check-images demo dist writeup lint-py lint-rust lint-web test-py test-rust test-web parser db
 
 check: lint test audit
 
@@ -115,9 +115,5 @@ profile:
 	scripts/profile.sh current after-32-bodies-500 500 32
 
 # The submission write-up: writeup/writeup.tex → writeup/writeup.pdf (tectonic, no TeX install needed).
-# `writeup-data` regenerates the trajectory figure's CSVs by running the original simulator and today's.
 writeup:
 	cd writeup && tectonic writeup.tex
-
-writeup-data: parser
-	uv run --quiet --no-project --python 3.12 --with numpy python writeup/figures/trajectory_data.py
