@@ -136,6 +136,7 @@ docker-compose.dev.yml  `make dev` override: source mounts, gunicorn --reload, V
 scripts/mutate.py       Mutation check: proves a test fails when its behavior breaks (§13)
 scripts/profile.sh      `make profile`: py-spy flamegraph of a sim workload in Docker (any git ref) → files/perf/
 scripts/perf_shares.py  Per-function sample shares from a profile's `.folded` stacks
+scripts/bench_sweep.sh  M8.1: times one sweep with 1 vs N compose workers (median of REPEAT) on the running stack
 Makefile                lint / test / audit / check / fmt / up (§6)
 .github/                ci.yml (Rust, Python, web, audit, Docker jobs) · dependabot.yml
 BUILT_HISTORY.md        Merged milestones + dependency updates: decisions, findings, evidence (template inside)
@@ -159,6 +160,7 @@ make obs                                                     # the stack + Jaege
 make profile                                                 # py-spy flamegraphs → files/perf/ (Docker)
 make up                                                      # docker compose up --build (production mode)
 make check-images                                            # every built image declares a non-root USER (CI)
+scripts/bench_sweep.sh                                       # worker scaling: one 20-run sweep, 1 vs 4 workers (stack must be up)
 ```
 Don't claim a command passes unless you ran it. Mark commands that don't exist yet as *planned*.
 
@@ -297,7 +299,7 @@ The API contract (§8) is frozen as of M7 (which added `stats` to `RunSummary`, 
 
 | ID | What we'll do, concretely | Done when | Status |
 |---|---|---|---|
-| M8.1 | **Worker scaling benchmark.** `scripts/bench_sweep.sh` submits a 20-run sweep and times it until all finish, with `docker compose up --scale worker=1` vs `=4`. Workers are separate processes, so Python's GIL doesn't limit them | §11 row with both times | ☐ |
+| M8.1 | **Worker scaling benchmark.** `scripts/bench_sweep.sh` submits a 20-run sweep and times it until all finish, with `docker compose up --scale worker=1` vs `=4`. Workers are separate processes, so Python's GIL doesn't limit them | §11 row with both times | ✅ |
 
 **You verify:** `scripts/bench_sweep.sh`, and compare the two times it prints.
 
@@ -337,6 +339,9 @@ Append rows; never edit old ones. The rows below are the original code's baselin
 | 2026-11-24 | `e221a6f` | Python vulnerabilities | `cd app && uvx --python 3.12 pip-audit -r requirements.txt` | 3 (flask-cors 5.0.1 → 6.0.0) |
 | 2026-11-25 | `780f31a` | M8.0 starting point: 51 batches × 200 frames (one 5,000-step 2-body run), 3 rounds | prototype script in the chore PR description, throwaway DB on the dev Postgres | SQLAlchemy batched `INSERT` 585 / 710 / 800 ms · `COPY` 502 / 538 / 644 ms · `INSERT` + `synchronous_commit = off` 656 / 760 / 910 ms (noisy; no clear commit-latency cost) |
 | 2026-11-25 | `780f31a` | `import store` time, best of 5 (warm) | `python -c "import time;t=time.perf_counter();import store;…"` | 14.0 ms (doctest imported at module level) → **0.6 ms** |
+| 2026-11-25 | `76c2e21` | M8.1 worker scaling: one 20-run sweep (Earth–Moon, Moon `velocity.y` 0.8–1.2×, 5,000 iterations each), POST → sweep stream `done`, every run succeeded; 12-CPU M3 Pro, Docker Desktop | `WORKERS="1 2 4" scripts/bench_sweep.sh` (median of 3) | 1 worker **17.43 s** (16.78 / 17.43 / 18.07) · 2 workers **11.70 s** (11.26 / 11.70 / 12.81) · 4 workers **8.69 s** (9.19 / 7.92 / 8.69): **2.0×** at 4, 1.5× at 2. A later 4-worker re-run: 10.71 / 8.29 s; the 1-worker re-run during the sampling below: 19.29 s |
+| 2026-11-25 | `76c2e21` | Why sublinear: container CPU during a sweep, mean of 6 `docker stats` samples | `docker stats --no-stream` every ~1 s while `scripts/bench_sweep.sh` runs | 1 worker: Postgres 113 %, worker 56 % · 4 workers: Postgres 208 %, workers 35–48 % each. Workers wait on the database about half the time, and throughput tracks Postgres's work (1.8× CPU ≈ 2.0× throughput), but Postgres is not CPU-bound (208 % of 1,200 %). Where inside its write path the limit is was not measured; that is F1 |
+| 2026-11-25 | `76c2e21` | Automated tests | `make check` | 518: 311 pytest, 15 cargo, 192 vitest |
 
 ## 12. Working process
 
