@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunSummary, RunsPage } from 'api/types';
 import HistoryPage from './HistoryPage';
+import { expectNoAxeViolations } from 'test/axe';
 
 function CompareProbe() {
   return <p>compare {useLocation().search}</p>;
@@ -75,14 +76,20 @@ describe('HistoryPage', () => {
     await waitFor(() => expect(rows()).toHaveLength(1));
     const cells = within(rows()[0]).getAllByRole('cell').map((c) => c.textContent);
     expect(cells).toEqual([
+      'aaaaaaaa',
       'succeeded',
       'Earth, Moon',
       new Date('2026-11-24T10:30:00Z').toLocaleString(),
       '500',
       '8.7e-6',
-      'Open',
       '',
     ]);
+  });
+
+  it('has no accessibility violations', async () => {
+    renderPage();
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    await expectNoAxeViolations(document.body);
   });
 
   it('links each run to its playback page', async () => {
@@ -94,8 +101,8 @@ describe('HistoryPage', () => {
   it('flags a high energy drift and shows a dash when there are no stats', async () => {
     pages[''] = {
       items: [
-        summary('high', { stats: { energy_drift_rel: 0.02, closest_approach: null } }),
-        summary('none', { status: 'running', stats: null }),
+        summary('big-drift', { stats: { energy_drift_rel: 0.02, closest_approach: null } }),
+        summary('no-stats', { status: 'running', stats: null }),
       ],
       next_cursor: null,
     };

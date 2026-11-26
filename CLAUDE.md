@@ -124,13 +124,14 @@ app/                    Python backend
 queries/                Rust query parser: LALRPOP grammar → JSON AST on stdout
 web/src/                React app. config.ts holds API_URL from VITE_API_URL · routes.ts · index.tsx (router)
   api/                  types.ts (mirrors §8) · client.ts (the only HTTP code; errors → ApiError/Problem)
-  scenario/draft.ts     builder form model: validation, 422 placement (pure) · sweep.ts: the builder's sweep option (pure)
+  scenario/draft.ts     builder form model: validation, 422 placement (pure) · sweep.ts: the builder's sweep option (pure) · preview.ts: the live preview's geometry (pure)
   playback/             runBuffer.ts (frames by step, outside React) · clock.ts (pure; mergeTimelines puts runs on one clock) · series.ts (thinning, derived values) · thumbnail.ts (SVG x–y paths)
   history/format.ts     run-list display rules: drift formatting + HIGH_DRIFT threshold, body labels (pure)
   hooks/                useScenarioBuilder · useRunStream (SSE) · useBufferVersion · usePlaybackClock · useRunPlayback (useRunSource + useRunCursor per run) · useComparePlayback (two runs, one clock) · useThrottled · useRunHistory (cursor pages) · useSweep (sweep stream + thumbnails)
+  components/ui/        Panel · PageHeader · StatStrip: the design system's building blocks (M9.1, after files/design/)
   pages/                ScenarioBuilderPage (/) · HistoryPage (/runs) · PlaybackPage (/runs/:id) · ComparePage (/compare?a&b) · SweepPage (/sweeps/:id)
-  components/           AgentFields · TextInput · PlaybackControls · TrajectoryPlot (layers: one per run) · TimeSeriesPlot · StatusBadge · CompareRunCard · SweepFields · SweepRunCard · SweepThumbnail · StatPlot
-  test/                 FakeEventSource for hook/page tests
+  components/           AgentFields · TextInput · PlaybackControls · TrajectoryPlot (layers: one per run) · TimeSeriesPlot · StatusBadge · CompareRunCard · SweepFields · SweepRunCard · SweepThumbnail · StatPlot · AppShell (sidebar layout route) · ScenarioPreview · plotTheme.ts (one Plotly look)
+  test/                 FakeEventSource for hook/page tests · axe.ts (expectNoAxeViolations)
 scripts/worktree.sh     Creates a worktree for a parallel step (§12)
 docker-compose.dev.yml  `make dev` override: source mounts, gunicorn --reload, Vite dev server
 scripts/mutate.py       Mutation check: proves a test fails when its behavior breaks (§13)
@@ -307,7 +308,7 @@ the video, and produce the zip.
 
 | ID | What we'll do, concretely | Done when | Status |
 |---|---|---|---|
-| M9.1 | **Polish + accessibility.** Restyle to the references in `files/design/` (`ref-sedaro-simdevops.png`, `ref-c2-telemetry-dashboard.png`): dark near-black panels with thin borders, uppercase letter-spaced small-caps labels, monospace for values/IDs/timestamps, a teal/green accent with amber for warnings, dense grid of bordered chart panels. Consistent layout and spacing, responsive down to laptop widths, an automated axe accessibility check in the test suite | No axe violations on the main pages | ☐ |
+| M9.1 | **Polish + accessibility.** Restyle to the references in `files/design/` (`ref-sedaro-simdevops.png`, `ref-c2-telemetry-dashboard.png`): dark near-black panels with thin borders, uppercase letter-spaced small-caps labels, monospace for values/IDs/timestamps, a teal/green accent with amber for warnings, dense grid of bordered chart panels. Consistent layout and spacing, responsive down to laptop widths, an automated axe accessibility check in the test suite | No axe violations on the main pages | ✅ |
 | M9.2 | **Remove legacy.** Delete `GET/POST /simulation`, its table (new migration), the old UI components and their tests | No references remain. CI green | ✅ |
 | M9.3 | **Final README.** What/why/results/decisions/what next/AI usage, with the evidence numbers and screenshots. Then a fresh-clone test: clone into a temp folder, `cp .env.example .env && make up`, run a scenario | A fresh clone works with one command | ☐ |
 | M9.4 | **Video + zip.** A ~5-minute script (problem → demo → architecture → evidence → trade-offs), recorded. `make dist` builds the zip from `git archive`, which excludes ignored files automatically | Zip has no `node_modules`/`target`/`__pycache__` | ☐ |
@@ -326,6 +327,8 @@ Append rows; never edit old ones. The rows below are the original code's baselin
 | 2026-11-24 | `e221a6f` | Python vulnerabilities | `cd app && uvx --python 3.12 pip-audit -r requirements.txt` | 3 (flask-cors 5.0.1 → 6.0.0) |
 | 2026-11-25 | `780f31a` | M8.0 starting point: 51 batches × 200 frames (one 5,000-step 2-body run), 3 rounds | prototype script in the chore PR description, throwaway DB on the dev Postgres | SQLAlchemy batched `INSERT` 585 / 710 / 800 ms · `COPY` 502 / 538 / 644 ms · `INSERT` + `synchronous_commit = off` 656 / 760 / 910 ms (noisy; no clear commit-latency cost) |
 | 2026-11-25 | `780f31a` | `import store` time, best of 5 (warm) | `python -c "import time;t=time.perf_counter();import store;…"` | 14.0 ms (doctest imported at module level) → **0.6 ms** |
+| 2026-11-25 | M9.1 (on `a42b71c`) | Accessibility, real browser: axe-core 4.14 (WCAG 2.0/2.1 A + AA, best practice, colour contrast included) on the builder, history, run, compare and sweep pages, 1440×900 | Playwright (scratch folder, not a project dependency) loads each page from `vite preview` against the compose API and runs `axe.run(document)` | first pass: 6 violation types (faint grey #5d6773 at 3.3:1, white on teal at 2.6:1, run links whose name didn't contain their text) → **0** after the fixes |
+| 2026-11-25 | M9.1 | Automated tests | `make check` | 536: 311 pytest, 15 cargo, 210 vitest (6 of them axe checks, one per main page + the shell) |
 
 ## 12. Working process
 

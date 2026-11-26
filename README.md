@@ -112,6 +112,12 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
   playback clock drives the 3D trajectories and the speed and distance panels: play/pause, scrub, 0.25–8×, follow live.
   Restarting the API mid-run loses nothing (the stream resumes from `Last-Event-ID`). Scrubbing ahead of the data
   fetches just that window from `/frames`, and long runs load a thinned overview first.
+- **Look and accessibility (M9.1):** a single design system after Sedaro's own dashboards: a sidebar shell,
+  bordered near-black panels, uppercase letter-spaced labels, IBM Plex Mono for every number and ID, teal for
+  action and amber for warnings. The run page is a one-screen dashboard (status strip, 3D trajectory, speed and
+  distance, docked controls). The builder shows a **live preview** of the starting positions and velocities as you
+  type. axe finds **0** WCAG A/AA violations on the main pages in a real browser (contrast included), and every
+  page test runs axe, so CI fails on a regression.
 - **Run history** (`/runs`): every run, newest first, paged with the API's cursors. It shows status, bodies, created
   time, iterations and the energy drift, with high drift flagged, and links each run to its playback.
 - **Compare** (`/compare?a=…&b=…`, or tick two runs in the history): both runs on one playback clock, at the same

@@ -33,8 +33,9 @@ export default function PlaybackControls({
       <Button
         onClick={state.playing ? onPause : onPlay}
         aria-label={state.playing ? 'Pause' : 'Play'}
-        style={{ width: 80 }}
+        style={{ width: 88 }}
       >
+        <span aria-hidden>{state.playing ? '❚❚' : '▶'}</span>
         {state.playing ? 'Pause' : 'Play'}
       </Button>
       <input
@@ -50,12 +51,15 @@ export default function PlaybackControls({
         onChange={(e) => onSeek(Number(e.target.value))}
         style={{ flex: '1 1 320px' }}
       />
-      <Text size="2" style={{ fontVariantNumeric: 'tabular-nums', minWidth: 150 }}>
-        t = {formatTime(state.time)} / {formatTime(frontier)}
+      <Text size="2" className="mono" style={{ minWidth: 150 }}>
+        <span className="label" style={{ marginRight: 6 }}>
+          t
+        </span>
+        {formatTime(state.time)} <span style={{ color: 'var(--text-faint)' }}>/ {formatTime(frontier)}</span>
       </Text>
       <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-        <Text size="2">Speed</Text>
-        <select value={state.speed} onChange={(e) => onSpeed(Number(e.target.value))}>
+        <span className="label">Speed</span>
+        <select aria-label="Playback speed" value={state.speed} onChange={(e) => onSpeed(Number(e.target.value))}>
           {SPEEDS.map((s) => (
             <option key={s} value={s}>
               {s}×
@@ -70,7 +74,7 @@ export default function PlaybackControls({
           disabled={!live}
           onChange={(e) => onFollowLive(e.target.checked)}
         />
-        <Text size="2">Follow live</Text>
+        <span className="label">Follow live</span>
       </label>
     </Flex>
   );

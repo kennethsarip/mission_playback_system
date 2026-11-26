@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { API_URL } from 'config';
 import ScenarioBuilderPage from './ScenarioBuilderPage';
+import { expectNoAxeViolations } from 'test/axe';
 
 const body = (x: number, vy: number, mass: number) => ({
   position: { x, y: 0, z: 0 },
@@ -87,10 +88,12 @@ describe('ScenarioBuilderPage', () => {
   const type = (label: string, value: string) =>
     fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
-  it('links to the run history', async () => {
+  it('has no accessibility violations, with the sweep open too', async () => {
     renderPage();
-    fireEvent.click(screen.getByRole('link', { name: 'Run history' }));
-    expect(await screen.findByText('history')).toBeInTheDocument();
+    await waitFor(() => expect(names()).toHaveLength(2));
+    await expectNoAxeViolations(document.body);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Run as a sweep' }));
+    await expectNoAxeViolations(document.body);
   });
 
   it('fills the form from the first preset', async () => {

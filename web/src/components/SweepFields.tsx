@@ -1,8 +1,9 @@
-import { Card, Flex, Text } from '@radix-ui/themes';
+import { Flex, Text } from '@radix-ui/themes';
 import { SWEEPABLE_FIELDS, type SweepField } from 'api/types';
 import type { AgentDraft, Errors } from 'scenario/draft';
 import { SWEEP_FIELDS, type SweepDraft, sweepValues } from 'scenario/sweep';
 import TextInput from './TextInput';
+import Panel from './ui/Panel';
 
 type Props = {
   sweep: SweepDraft;
@@ -18,21 +19,21 @@ export default function SweepFields({ sweep, agents, errors, onChange }: Props) 
   const values = sweepValues(sweep);
   const valuesError = errors[SWEEP_FIELDS.values];
   return (
-    <Card>
+    <Panel title="Sweep" meta="optional">
       <Flex direction="column" gap="3">
         <Flex gap="2" align="center">
           <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
             <input type="checkbox" checked={sweep.enabled} onChange={(e) => onChange({ enabled: e.target.checked })} />
-            <Text weight="bold">Run as a sweep</Text>
+            <Text size="2" weight="medium">Run as a sweep</Text>
           </label>
-          <Text size="2" color="gray">
+          <Text size="2" style={{ color: 'var(--text-dim)' }}>
             one run per value of one parameter
           </Text>
         </Flex>
         {sweep.enabled && (
           <Flex gap="4" align="end" wrap="wrap">
             <label style={labelStyle}>
-              <Text size="1" color="gray">
+              <Text className="label" style={{ fontSize: 10 }}>
                 Swept agent
               </Text>
               <select
@@ -55,7 +56,7 @@ export default function SweepFields({ sweep, agents, errors, onChange }: Props) 
               )}
             </label>
             <label style={labelStyle}>
-              <Text size="1" color="gray">
+              <Text className="label" style={{ fontSize: 10 }}>
                 Swept field
               </Text>
               <select
@@ -109,12 +110,12 @@ export default function SweepFields({ sweep, agents, errors, onChange }: Props) 
             </Text>
           ) : (
             typeof values !== 'string' && (
-              <Text size="1" color="gray">
+              <Text size="1" className="mono" style={{ color: 'var(--text-dim)' }}>
                 {values.length} runs: {values.join(', ')}
               </Text>
             )
           ))}
       </Flex>
-    </Card>
+    </Panel>
   );
 }

@@ -6,12 +6,13 @@ import { API_URL } from 'config';
 import type { Frame, Run } from 'api/types';
 import { FakeEventSource } from 'test/fakeEventSource';
 import ComparePage from './ComparePage';
+import { expectNoAxeViolations } from 'test/axe';
 
 type Trace = { name: string; x: number[]; line?: { dash: string }; marker?: { symbol: string } };
 
 vi.mock('react-plotly.js', () => ({
-  default: (props: { data: Trace[]; layout: { title: { text: string } } }) => (
-    <pre data-testid={`plot-${props.layout.title.text}`}>{JSON.stringify(props.data)}</pre>
+  default: (props: { data: Trace[]; divId: string }) => (
+    <pre data-testid={`plot-${props.divId}`}>{JSON.stringify(props.data)}</pre>
   ),
 }));
 
@@ -118,7 +119,7 @@ describe('ComparePage', () => {
     if (!source) throw new Error(`no stream for ${id}`);
     return source;
   };
-  const traces = (): Trace[] => JSON.parse(screen.getByTestId('plot-Trajectories').textContent ?? '[]');
+  const traces = (): Trace[] => JSON.parse(screen.getByTestId('plot-trajectories').textContent ?? '[]');
   /** Where each run's first body is drawn at the cursor (its dot), as that run's step number. */
   const dots = () => {
     const t = traces();
@@ -149,6 +150,11 @@ describe('ComparePage', () => {
     expect(t[0].line?.dash).toBe('solid');
     expect(t[4].line?.dash).toBe('dash');
     expect(t[2].marker?.symbol).not.toBe(t[6].marker?.symbol);
+  });
+
+  it('has no accessibility violations', async () => {
+    await loadBoth();
+    await expectNoAxeViolations(document.body);
   });
 
   it('keeps the two runs on the same time while scrubbing', async () => {
@@ -202,7 +208,7 @@ describe('ComparePage', () => {
     expect(a).toHaveTextContent('succeeded');
     expect(a).toHaveTextContent('2.0e-6');
     expect(await screen.findByRole('region', { name: 'Run B' })).toHaveTextContent('running');
-    fireEvent.click(screen.getByRole('link', { name: 'Open run A' }));
+    fireEvent.click(screen.getByRole('link', { name: /^Open run A: / }));
     expect(await screen.findByText('playback')).toBeInTheDocument();
   });
 

@@ -3,9 +3,11 @@ import Plot from 'react-plotly.js';
 import { agentColor } from 'playback/colors';
 import type { RunBuffer } from 'playback/runBuffer';
 import { sampleSteps, times } from 'playback/series';
+import { PLOT_CONFIG, PLOT_LAYOUT, plotAxis } from './plotTheme';
 
 type Props = {
-  title: string;
+  /** The chart's DOM id (also how tests find it). */
+  id: string;
   yTitle: string;
   buffer: RunBuffer;
   step: number;
@@ -14,17 +16,19 @@ type Props = {
   values: (buffer: RunBuffer, steps: number[]) => number[][];
   /** The x axis: a trailing window ending at the cursor. */
   range: [number, number];
+  height?: number;
 };
 
 /** One line per agent of a quantity over the time window `range`, up to the cursor's step. */
 export default function TimeSeriesPlot({
-  title,
+  id,
   yTitle,
   buffer,
   step,
   version,
   values,
   range,
+  height = 230,
 }: Props) {
   const data = useMemo(() => {
     void version;
@@ -43,22 +47,19 @@ export default function TimeSeriesPlot({
 
   return (
     <Plot
+      divId={id}
       data={data}
       layout={{
-        paper_bgcolor: 'rgba(0,0,0,0)',
-        plot_bgcolor: 'rgba(0,0,0,0)',
-        font: { color: '#ccc' },
-        title: { text: title },
-        autosize: true,
+        ...PLOT_LAYOUT,
         showlegend: false,
-        margin: { l: 50, r: 10, t: 40, b: 40 },
-        uirevision: title,
-        xaxis: { title: { text: 't' }, range, gridcolor: '#333' },
-        yaxis: { title: { text: yTitle }, gridcolor: '#333' },
+        margin: { l: 52, r: 12, t: 8, b: 34 },
+        uirevision: id,
+        xaxis: { ...plotAxis('t'), range },
+        yaxis: plotAxis(yTitle),
       }}
-      config={{ displaylogo: false }}
+      config={PLOT_CONFIG}
       useResizeHandler
-      style={{ width: '100%', height: '260px' }}
+      style={{ width: '100%', height }}
     />
   );
 }
