@@ -49,7 +49,7 @@ PR already says.
 # Milestones
 
 ## M7 — History, compare, sweeps
-**Merged:** 2026-11-25 · **PR:** [#20](https://github.com/kennethsarip/sedaro-nano/pull/20)
+**Merged:** 2026-11-25 · **PR:** [#22](https://github.com/kennethsarip/sedaro-nano/pull/22) (replaces closed #20)
 
 Runs could only be watched one at a time, by URL, with no measure of their quality. Now each run carries quality
 stats, past runs are browsable, any two play on one clock, and a sweep varies one parameter across 2–20 runs.
