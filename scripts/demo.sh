@@ -29,7 +29,7 @@ def post(path, body):
 
 for preset_id in ("earth-moon", "inner-solar-system", "figure-eight"):
     run = post("/runs", {"scenario": presets[preset_id], "iterations": 3000})
-    print(f"run    {preset_id:<20} {web}/runs/{run[\"id\"]}")
+    print(f"run    {preset_id:<20} " + web + "/runs/" + run["id"])
 
 base = presets["earth-moon"]
 moon = min(base["agents"], key=lambda a: base["agents"][a]["mass"])
@@ -37,6 +37,6 @@ v = base["agents"][moon]["velocity"]["y"]
 values = [round(v * f, 4) for f in (0.8, 0.9, 1.0, 1.1, 1.2)]
 sweep = post("/sweeps", {"base": base, "param_path": f"agents.{moon}.velocity.y", "values": values,
                          "iterations": 2000})
-print(f"sweep  {moon} velocity.y {values}  {web}/sweeps/{sweep[\"id\"]}")
+print(f"sweep  {moon} velocity.y {values}  " + web + "/sweeps/" + sweep["id"])
 print(f"history                     {web}/runs")
 ' "$API" "$WEB"

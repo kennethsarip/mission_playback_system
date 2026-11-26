@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { agentColor } from 'playback/colors';
 import type { ScenarioDraft } from 'scenario/draft';
-import { PREVIEW_SIZE, previewBodies } from 'scenario/preview';
+import { LABEL_SIZE, PREVIEW_SIZE, previewBodies } from 'scenario/preview';
 
 const GRID = [25, 50, 75];
 
@@ -26,33 +26,42 @@ export default function ScenarioPreview({ draft }: { draft: ScenarioDraft }) {
           <line x1={0} y1={g} x2={PREVIEW_SIZE} y2={g} />
         </g>
       ))}
+      {/* Largest first, so a small body is never hidden under a big one. */}
+      {[...bodies]
+        .sort((a, b) => b.r - a.r)
+        .map((b) => (
+          <g key={b.key}>
+            {(b.vx !== 0 || b.vy !== 0) && (
+              <line
+                x1={b.x}
+                y1={b.y}
+                x2={b.x + b.vx}
+                y2={b.y + b.vy}
+                stroke={agentColor(b.index)}
+                strokeWidth={0.6}
+                markerEnd="url(#preview-arrow)"
+                opacity={0.8}
+              />
+            )}
+            <circle cx={b.x} cy={b.y} r={b.r} fill={agentColor(b.index)} fillOpacity={0.9} />
+          </g>
+        ))}
+      {/* Names on top of every disc, outlined in the panel colour so they read over one. */}
       {bodies.map((b) => (
-        <g key={b.key}>
-          {(b.vx !== 0 || b.vy !== 0) && (
-            <line
-              x1={b.x}
-              y1={b.y}
-              x2={b.x + b.vx}
-              y2={b.y + b.vy}
-              stroke={agentColor(b.index)}
-              strokeWidth={0.6}
-              markerEnd="url(#preview-arrow)"
-              opacity={0.8}
-            />
-          )}
-          <circle cx={b.x} cy={b.y} r={b.r} fill={agentColor(b.index)} fillOpacity={0.9} />
-          <text
-            // Names near the right edge go on the left of the dot, so they aren't clipped.
-            x={b.x > 70 ? b.x - b.r - 1.5 : b.x + b.r + 1.5}
-            y={b.y - b.r - 0.5}
-            textAnchor={b.x > 70 ? 'end' : 'start'}
-            fontSize={3.2}
-            fill="#8a95a3"
-            fontFamily="IBM Plex Mono, monospace"
-          >
-            {b.name}
-          </text>
-        </g>
+        <text
+          key={b.key}
+          x={b.labelX}
+          y={b.labelY}
+          textAnchor={b.labelAnchor}
+          fontSize={LABEL_SIZE}
+          fill="#a9b3bf"
+          stroke="#0e1115"
+          strokeWidth={0.8}
+          paintOrder="stroke"
+          fontFamily="IBM Plex Mono, monospace"
+        >
+          {b.name}
+        </text>
       ))}
       {bodies.length === 0 && (
         <text x={50} y={50} textAnchor="middle" fontSize={4} fill="#7d8895" fontFamily="IBM Plex Mono, monospace">
