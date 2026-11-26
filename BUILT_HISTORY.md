@@ -48,6 +48,38 @@ PR already says.
 
 # Milestones
 
+## M8 — Scale
+**Merged:** 2026-11-25 · **PR:** [#23](https://github.com/kennethsarip/sedaro-nano/pull/23)
+
+"Workers scale horizontally" was a design claim with no number behind it. Now one command measures it: the same
+20-run sweep is 2.0× faster with 4 workers than with 1, and container CPU shows what stops it reaching 4×.
+
+### What changed
+- **M8.1 Worker scaling benchmark:** `scripts/bench_sweep.sh` scales the compose `worker` service and submits a sweep.
+  It times the sweep from the POST until `GET /sweeps/{id}/stream` sends `done`: one connection, so the script
+  doesn't poll either. It fails if any run didn't succeed or the queue wasn't idle, and restores the original worker
+  count.
+- **Scope (decided 2026-11-25):** M8.0 (faster frame writes) and M8.2 (Kubernetes on kind) were deferred for the time
+  budget. They moved with their full plans to future work F1/F2 in `CLAUDE.md` §10, and continuous deployment was
+  added as F3. All three are in the README's "What I'd do with more time".
+
+### Found along the way
+- Scaling is sublinear, and the database write path is why. Workers sit at 35–56 % CPU waiting on Postgres, and
+  throughput tracks Postgres's CPU (1.8× ≈ 2.0×) while Postgres uses only 208 % of 1,200 %. So it isn't CPU-bound
+  either: the limit is somewhere in the shared frame-write path, which wasn't profiled. That is F1's first step.
+- Run-to-run noise on Docker Desktop is about ±10 % (1 worker: 16.8–19.3 s across four sweeps). Hence medians of 3.
+
+### Evidence
+| Date | Metric | Command | Before | After |
+|---|---|---|---|---|
+| 2026-11-25 | M8.1 worker scaling: one 20-run sweep (Earth–Moon, Moon `velocity.y` 0.8–1.2×, 5,000 iterations each), POST → sweep stream `done`, every run succeeded; 12-CPU M3 Pro, Docker Desktop (`76c2e21`) | `WORKERS="1 2 4" scripts/bench_sweep.sh` (median of 3) | — | 1 worker **17.43 s** (16.78 / 17.43 / 18.07) · 2 workers **11.70 s** (11.26 / 11.70 / 12.81) · 4 workers **8.69 s** (9.19 / 7.92 / 8.69): **2.0×** at 4, 1.5× at 2. A later 4-worker re-run: 10.71 / 8.29 s; the 1-worker re-run during the sampling below: 19.29 s |
+| 2026-11-25 | Why sublinear: container CPU during a sweep, mean of 6 `docker stats` samples (`76c2e21`) | `docker stats --no-stream` every ~1 s while `scripts/bench_sweep.sh` runs | — | 1 worker: Postgres 113 %, worker 56 % · 4 workers: Postgres 208 %, workers 35–48 % each. Workers wait on the database about half the time, and throughput tracks Postgres's work (1.8× CPU ≈ 2.0× throughput), but Postgres is not CPU-bound (208 % of 1,200 %). Where inside its write path the limit is was not measured; that is F1 |
+| 2026-11-25 | Automated tests (`76c2e21`) | `make check` | — | 518: 311 pytest, 15 cargo, 192 vitest |
+
+**Re-verify:** `make up && WORKERS="1 4" scripts/bench_sweep.sh`
+
+---
+
 ## M7 — History, compare, sweeps
 **Merged:** 2026-11-25 · **PR:** [#22](https://github.com/kennethsarip/sedaro-nano/pull/22) (replaces closed #20)
 

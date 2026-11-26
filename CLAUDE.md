@@ -275,33 +275,21 @@ then sends `done`. Clients dedupe by `seq`.
 ## 10. Build plan
 
 Completed milestones are moved out of this section into [`BUILT_HISTORY.md`](BUILT_HISTORY.md) when they merge
-(M0–M7 and T1 so far). What remains is below. Each milestone ends with something that works end-to-end, is built on
+(M0–M8 and T1 so far). What remains is below. Each milestone ends with something that works end-to-end, is built on
 branch `m<N>-<slug>`, and merges to `main` via a PR with green CI. Status: ☐ todo · ◐ in progress · ✅ done.
 
 | # | Milestone | Working result at the end | Depends on | Status |
 |---|---|---|---|---|
-| M8 | Scale | Multiple workers benchmarked: one sweep, 1 worker vs 4 *(first to cut)* | M6, M7 | ☐ |
 | M9 | Ship | Polish, a11y, legacy removed, README write-up, video, zip | all | ☐ |
 
-**What can run in parallel:** nothing left. M8 and M9 both touch the README and M9 polishes M8's output, so they
-run in order.
+**What can run in parallel:** nothing left: only M9 remains.
 
 The API contract (§8) is frozen as of M7 (which added `stats` to `RunSummary`, sweeps and the sweep stream).
 
-**Cut order if behind:** M8.1 benchmark (all of M8).
-**Never cut:** nothing left: M3–M7 are done.
+**Cut order if behind:** M9.1's visual restyle (keep its axe accessibility check).
+**Never cut:** M9.2–M9.4: the submission needs the README, the video and the zip.
 
 ---
-
-### M8 — Scale *(first to cut)*
-**In plain terms:** shows the worker design really scales: the same 20-run sweep with 1 worker vs 4.
-**Files:** `scripts/bench_sweep.sh`.
-
-| ID | What we'll do, concretely | Done when | Status |
-|---|---|---|---|
-| M8.1 | **Worker scaling benchmark.** `scripts/bench_sweep.sh` submits a 20-run sweep and times it until all finish, with `docker compose up --scale worker=1` vs `=4`. Workers are separate processes, so Python's GIL doesn't limit them | §11 row with both times | ✅ |
-
-**You verify:** `scripts/bench_sweep.sh`, and compare the two times it prints.
 
 ### Future work (not in this project)
 Decided 2026-11-25: out of scope for this take-home's time budget. Kept with their plans and evidence, so they can
@@ -339,9 +327,6 @@ Append rows; never edit old ones. The rows below are the original code's baselin
 | 2026-11-24 | `e221a6f` | Python vulnerabilities | `cd app && uvx --python 3.12 pip-audit -r requirements.txt` | 3 (flask-cors 5.0.1 → 6.0.0) |
 | 2026-11-25 | `780f31a` | M8.0 starting point: 51 batches × 200 frames (one 5,000-step 2-body run), 3 rounds | prototype script in the chore PR description, throwaway DB on the dev Postgres | SQLAlchemy batched `INSERT` 585 / 710 / 800 ms · `COPY` 502 / 538 / 644 ms · `INSERT` + `synchronous_commit = off` 656 / 760 / 910 ms (noisy; no clear commit-latency cost) |
 | 2026-11-25 | `780f31a` | `import store` time, best of 5 (warm) | `python -c "import time;t=time.perf_counter();import store;…"` | 14.0 ms (doctest imported at module level) → **0.6 ms** |
-| 2026-11-25 | `76c2e21` | M8.1 worker scaling: one 20-run sweep (Earth–Moon, Moon `velocity.y` 0.8–1.2×, 5,000 iterations each), POST → sweep stream `done`, every run succeeded; 12-CPU M3 Pro, Docker Desktop | `WORKERS="1 2 4" scripts/bench_sweep.sh` (median of 3) | 1 worker **17.43 s** (16.78 / 17.43 / 18.07) · 2 workers **11.70 s** (11.26 / 11.70 / 12.81) · 4 workers **8.69 s** (9.19 / 7.92 / 8.69): **2.0×** at 4, 1.5× at 2. A later 4-worker re-run: 10.71 / 8.29 s; the 1-worker re-run during the sampling below: 19.29 s |
-| 2026-11-25 | `76c2e21` | Why sublinear: container CPU during a sweep, mean of 6 `docker stats` samples | `docker stats --no-stream` every ~1 s while `scripts/bench_sweep.sh` runs | 1 worker: Postgres 113 %, worker 56 % · 4 workers: Postgres 208 %, workers 35–48 % each. Workers wait on the database about half the time, and throughput tracks Postgres's work (1.8× CPU ≈ 2.0× throughput), but Postgres is not CPU-bound (208 % of 1,200 %). Where inside its write path the limit is was not measured; that is F1 |
-| 2026-11-25 | `76c2e21` | Automated tests | `make check` | 518: 311 pytest, 15 cargo, 192 vitest |
 
 ## 12. Working process
 
