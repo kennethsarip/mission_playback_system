@@ -1,0 +1,289 @@
+% Sedaro Nano: Live Mission Playback. Take-home write-up.
+% Build: `make writeup` (tectonic). Trajectory figure data: `make writeup-data`.
+\documentclass[10pt]{article}
+\usepackage[margin=0.7in]{geometry}
+\usepackage{fontspec}
+\usepackage{microtype}
+\usepackage[dvipsnames]{xcolor}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage[hidelinks]{hyperref}
+\usepackage{caption}
+
+\definecolor{accent}{HTML}{0F7B6C}
+\definecolor{muted}{HTML}{5F6B73}
+\definecolor{warn}{HTML}{B7791F}
+
+% Draft-only marker for text the developer still has to confirm. Remove before submitting.
+\newcommand{\review}[1]{{\color{warn}\textbf{[REVIEW:} #1\textbf{]}}}
+\newcommand{\domains}[1]{{\small\color{muted}\textsc{#1}}}
+\newcommand{\num}[1]{\textbf{#1}}
+
+\setlist{nosep,leftmargin=1.2em}
+\titleformat{\section}{\large\bfseries\color{accent}}{}{0pt}{}
+\titleformat{\subsection}{\normalsize\bfseries}{}{0pt}{}
+\titlespacing*{\section}{0pt}{8pt}{3pt}
+\titlespacing*{\subsection}{0pt}{6pt}{2pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+\captionsetup{font=small,labelfont=bf,skip=3pt}
+
+\begin{document}
+
+{\LARGE\bfseries Sedaro Nano: Live Mission Playback}\\[2pt]
+{\color{muted}Take-home write-up \textperiodcentered{} Kenneth Sarip \textperiodcentered{} SWE internship}
+
+This is my take-home submission of \textbf{Sedaro Nano: Live Mission Playback} for the SWE internship
+position. In this project, I set the scope, made the architectural decisions and wrote the rules for the AI
+agents that wrote the code, tests and docs. I reviewed each phase and checked the agents' claims.
+
+\section{Live Mission Playback}
+Sedaro Nano ran a two-body simulation inside an HTTP request, saved the result as one JSON string and showed
+nothing until it finished. Its physics was also wrong: Earth ignored the Moon's gravity and every step was 100
+time units long. \review{purpose sentence} I turned it into \textbf{live mission playback}: build a scenario of
+1--32 bodies, run it as a background job, and watch it stream into the browser as it computes, with
+play/pause, scrubbing and speed on one shared clock, then browse, compare and sweep past runs. The point is
+that an engineer sees a run while it is still computing and controls time, as in a Sedaro Dashboard.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw, rounded corners=2pt, align=center, font=\small, minimum height=0.9cm, text width=#1},
+  box/.default=4.2cm,
+  lbl/.style={font=\scriptsize, align=center, color=muted},
+  arr/.style={-{Latex[length=2mm]}, thick},
+  node distance=0.55cm]
+  % Before
+  \node[font=\small\bfseries] (bt) {Before};
+  \node[box, below=0.2cm of bt] (bb) {Browser};
+  \node[box, below=0.9cm of bb, fill=red!6] (bf) {Flask: runs the \emph{whole}\\simulation inside the request};
+  \node[box, below=0.9cm of bf, fill=red!6] (bs) {SQLite: one JSON string,\\latest run only};
+  \draw[arr] ([xshift=-6mm]bb.south) -- node[lbl, left] {POST, waits\\until done} ([xshift=-6mm]bf.north);
+  \draw[arr] ([xshift=6mm]bf.north) -- node[lbl, right] {whole blob,\\afterwards} ([xshift=6mm]bb.south);
+  \draw[arr] (bf) -- (bs);
+  % After
+  \node[font=\small\bfseries, right=6.2cm of bt] (at) {After};
+  \node[box=6.4cm, below=0.2cm of at, fill=accent!8] (ab) {Browser: \textbf{\textcircled{\tiny 1}} scenario builder \textperiodcentered{}
+    \textbf{\textcircled{\tiny 6}} one clock drives every chart};
+  \node[box=6.4cm, below=0.9cm of ab, fill=accent!8] (aa) {API: \textbf{\textcircled{\tiny 2}} validate, queue, answer 202 \textperiodcentered{}
+    \textbf{\textcircled{\tiny 5}} replay stored frames, then stream new ones};
+  \node[box=6.4cm, below=0.9cm of aa, fill=accent!8] (ap) {Postgres: \texttt{runs} (also the job queue) \textperiodcentered{}
+    \texttt{frames}: one row per body per step};
+  \node[box=6.4cm, below=0.9cm of ap, fill=accent!8] (aw) {Worker $\times N$: Python physics + Rust query parser};
+  \draw[arr] ([xshift=-14mm]ab.south) -- node[lbl, left] {POST /runs} ([xshift=-14mm]aa.north);
+  \draw[arr] ([xshift=14mm]aa.north) -- node[lbl, right] {SSE stream} ([xshift=14mm]ab.south);
+  \draw[arr] ([xshift=-14mm]aa.south) -- node[lbl, left] {run + NOTIFY} ([xshift=-14mm]ap.north);
+  \draw[arr] ([xshift=14mm]ap.north) -- node[lbl, right] {LISTEN} ([xshift=14mm]aa.south);
+  \draw[arr] ([xshift=-14mm]ap.south) -- node[lbl, left] {\textbf{\textcircled{\tiny 3}} claim (SKIP LOCKED)} ([xshift=-14mm]aw.north);
+  \draw[arr] ([xshift=14mm]aw.north) -- node[lbl, right] {\textbf{\textcircled{\tiny 4}} frame batches\\+ NOTIFY} ([xshift=14mm]ap.south);
+\end{tikzpicture}
+\caption{The design before and after. Runs leave the request, frames are stored as rows while the run
+computes, and the browser receives them live over Server-Sent Events (SSE).}
+\end{figure}
+
+\review{headline numbers}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}XXXXX@{}}
+\toprule
+\textbf{Energy error, 17 orbits} & \textbf{5,000-step run} & \textbf{First data on screen} &
+\textbf{Worker start delay} & \textbf{Known vulnerabilities} \\
+8.7\,\% $\to$ \num{0.00087\,\%} & 3.5\,s $\to$ \num{0.155\,s} & after the run $\to$ \num{1.27\,s} &
+657\,ms $\to$ \num{7\,ms} & 28 $\to$ \num{0} \\
+\domains{Modeling \& Sim} & \domains{Compiler \& Runtime} & \domains{Frontend \textperiodcentered{} Backend} &
+\domains{Workflows} & \domains{DevOps} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{How it was built}
+I spent about 1--2 hours planning and 8--10 hours building, with breaks. I built in ten phases, each ending
+in something that ran end to end and merged through a pull request with green CI. \textbf{First, a safety
+net:} CI, linting, tests, and upgrades that took 28 vulnerable dependencies to 0, so every later change was
+checked. \textbf{Then correct physics}, because streaming wrong orbits live is worse than not streaming them.
+\textbf{Then the data path, bottom-up:} runs as background jobs in Postgres, frames written while the run
+computes and streamed over SSE, and only then the playback UI on top. I froze the API contract between backend
+and frontend early. \textbf{Once it worked end to end, I proved and extended it:} profiles and traces to back
+the speed claims and find where time really goes, hardened production containers, run history, side-by-side
+comparison, parameter sweeps, and a worker-scaling benchmark. \textbf{Polish came last.} I cut Kubernetes,
+continuous deployment and a frame-write optimisation for time, and wrote each up as a next step.
+
+\section{What changed, and why}
+
+\subsection{1. Runs become background jobs on streamable storage \domains{Backend \textperiodcentered{} Workflows}}
+\textbf{Before:} each run executed inside its HTTP request and was saved as one JSON string in one SQLite row;
+only the latest run could be read back. \textbf{After:} \texttt{POST /runs} validates the scenario, inserts a
+queued run and a notification in one transaction, and answers \texttt{202}. A worker claims it, writes frames
+in batches of 100 steps (each batch commits with a notification), and computes the run's quality stats as it
+streams, so a run is never read back. A worker whose heartbeat stops has its run retried; the simulator is
+deterministic, so recomputed frames are identical.
+\begin{itemize}
+\item \textbf{Postgres as the queue, not Celery/Redis.} One dependency, and queue state commits in the same
+  transaction as run state, so a job can't be lost or duplicated between a broker and the database. I'd revisit
+  this at much higher throughput.
+\item \textbf{Frames as rows, not a blob.} This is what makes time-range queries (2.5\,ms with the index),
+  streaming and bounded memory possible. It has a cost, measured later: see change 4.
+\item \textbf{SSE, not WebSockets.} Data flows one way, and resuming after a dropped connection
+  (\texttt{Last-Event-ID}) comes free. The cost: browsers allow about 6 connections per host, which shaped
+  the sweep page (change 2).
+\end{itemize}
+\textbf{Result:} submitting a run went from 0.18--0.28\,s (blocking) to \num{7--18\,ms}; first data reaches a
+client in \num{0.44--0.95\,s} instead of after the run; restarting the API mid-run four times lost
+\num{0 of 100,005} frames. \textbf{Checked, not trusted:} a restarted container reused its dead predecessor's
+worker ID, so it would have looked like the owner of its runs. Worker IDs now carry a random suffix.
+
+\subsection{2. Interactive playback, many agents, sweeps \domains{Frontend/full-stack \textperiodcentered{} Backend}}
+\textbf{Before:} a hardcoded two-body form (about 200 duplicated lines), with results shown only after the run.
+\textbf{After:} a scenario builder (presets, 1--32 bodies, names checked as you type, server errors shown on
+the field they name) and a playback page where one clock drives the 3D trajectories and the speed and distance
+charts: play/pause, scrub, 0.25--8\texttimes, follow live. Run history lists every run; \emph{compare} plays two
+runs on one clock, matched by time rather than step number, since their step sizes differ; a \emph{sweep} runs
+one scenario 2--20 times with one parameter varied and charts each run's energy drift and closest approach
+against the value, a tool for sensitivity to initial conditions.
+\begin{itemize}
+\item \textbf{Frames live outside React state,} in per-body arrays indexed by step. Writing by step can't
+  duplicate, so replays, retried runs and fetched windows can overlap in any order, and a burst of batches costs
+  one render. The cost is a little custom subscription code.
+\item \textbf{One stream per sweep,} not one per run, to stay under the browser's connection limit without
+  polling.
+\end{itemize}
+\textbf{Result:} \num{1.27\,s} from pressing Run to orbits on screen; \num{57\,fps} with 8 bodies $\times$ 5,000
+steps; scrubbing ahead of the stream costs 2 requests; \num{0} WCAG A/AA violations (axe) on the main pages,
+checked in every page test.
+\textbf{Checked, not trusted:} page tests caught a finished run's clock stopping at $t = 0$ before any data
+arrived, and the page re-fetching frames the replay was already sending.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.62\linewidth]{../files/screenshots/run.png}
+\caption{Live playback: one clock drives the trajectories and the charts while frames stream in.}
+\end{figure}
+
+\subsection{3. A simulation core you can trust, and fast \domains{Modeling \& Sim \textperiodcentered{} Compiler \& Runtime}}
+\textbf{Before:} Earth ignored gravity and drifted off in a straight line, every step was 100 time units, energy
+drifted 8.7\,\%, runtime grew quadratically with run length, and the build spawned one parser process per query.
+\textbf{After:} mutual gravity for 1--32 bodies; a timestep that adapts to the orbit (a fraction of the
+free-fall time); a drift-kick-drift leapfrog integrator; exact snapshot reads instead of a magic
+\texttt{t - 0.001}; bit-identical runs. For speed, the range store binary-searches instead of scanning, the
+physics uses plain floats, and queries are parsed in one batch and compiled to closures once at build.
+\begin{itemize}
+\item \textbf{Fix the design, don't rewrite it.} Textbook Velocity Verlet needs another body's \emph{new}
+  position mid-step, which the engine's one-snapshot-per-step design can't provide; drift-kick-drift needs only
+  the snapshot. The cost: at 32 bodies it is 2\texttimes{} slower than a numpy version, because every body
+  recomputes the same timestep.
+\item \textbf{Batch the parser rather than embed it (PyO3).} Builds got 16--122\texttimes{} faster with no
+  change to the build system.
+\item \textbf{Measure before optimising.} A profile predicted about 55\,\% from compiling queries; the real gain
+  was 25\,\%. I dropped a planned timestep optimisation because it measured 30--40\,\% slower.
+\end{itemize}
+\textbf{Result:} energy error \num{8.7\,\% $\to$ 0.00087\,\%}; a 5,000-step run \num{3.5\,s $\to$ 0.155\,s}
+(22.8\texttimes, now linear); build \num{61--1,074\,ms $\to$ 3.7--8.8\,ms} (2--32 bodies).
+\textbf{Checked, not trusted:} the plan's ``orbit radius within 2\,\%'' criterion was wrong. The default Moon
+starts faster than a circular orbit (0.13 vs 0.1288), so its orbit is a genuine ellipse; the test checks that
+each orbit's closest and farthest points repeat instead.
+
+\begin{figure}[h]
+\centering
+\pgfplotsset{traj/.style={axis equal image, height=5.6cm, xlabel={$x$}, ylabel={$y$},
+  tick label style={font=\scriptsize}, label style={font=\small}, title style={font=\small\bfseries},
+  legend style={font=\scriptsize, draw=none, fill=white, fill opacity=0.85, text opacity=1}}}
+\begin{tikzpicture}
+\begin{axis}[traj, title={Original}, xmin=-85, xmax=70, ymin=-150, ymax=65]
+\addplot[color=accent!70, thin] table[x=moon_x, y=moon_y, col sep=comma] {figures/trajectory-before.csv};
+\addplot[color=black, very thick] table[x=earth_x, y=earth_y, col sep=comma] {figures/trajectory-before.csv};
+\end{axis}
+\begin{axis}[traj, title={Now}, xmin=-75, xmax=70, ymin=-70, ymax=75, xshift=6.2cm, ylabel={},
+  legend style={at={(1.05,0.5)}, anchor=west}]
+\addplot[color=accent!70, thin] table[x=moon_x, y=moon_y, col sep=comma] {figures/trajectory-after.csv};
+\addlegendentry{Moon}
+\addplot[color=black, very thick] table[x=earth_x, y=earth_y, col sep=comma] {figures/trajectory-after.csv};
+\addlegendentry{Earth}
+\end{axis}
+\end{tikzpicture}
+\caption{Earth and Moon over about 17 orbits ($t = 0$--50,000), each version on its own defaults. Originally Earth
+ignored the Moon and slid off in a straight line, dragging the Moon's orbit with it. Now both orbit their shared
+centre of mass and the Moon's closest and farthest points repeat within 0.1\,\%. (The slow drift of about 5
+units is real: the default start has a small net momentum.)}
+\end{figure}
+
+\subsection{4. A production platform \domains{DevOps \textperiodcentered{} Workflows}}
+\textbf{Before:} no CI, almost no tests, 28 known-vulnerable dependencies, a debug server running as root on
+1.7--2\,GB images, and two timing log lines for observability. \textbf{After:} five parallel CI jobs on every
+push (\texttt{make check} runs the same locally) and Dependabot on all five ecosystems; OpenTelemetry tracing in
+Jaeger, where a run is \emph{one trace} across the API and the worker, from the POST to its last frame write;
+multi-stage, non-root images with a read-only filesystem and every Linux capability dropped, while
+\texttt{make dev} keeps hot reload; workers that scale with \texttt{--scale worker=N}.
+\begin{itemize}
+\item \textbf{Observability to decide, not to decorate.} The trace showed a run waiting up to a second for a
+  polling worker; workers now \texttt{LISTEN} for new runs (657\,$\to$\,7\,ms). It also showed that
+  \textbf{85\,\% of a run's time is frame inserts} and only 14\,\% simulating: the cost of change 1's
+  frames-as-rows decision.
+\item \textbf{That cost sets the scaling limit.} A 20-run sweep is 2.0\texttimes{} faster with 4 workers, not
+  4\texttimes: workers spend about half their time waiting on the shared database. The next step is profiling
+  the frame-write path, not adding workers.
+\item \textbf{Compose now, Kubernetes later.} Reviewers can run everything with one command, and the
+  heartbeat already recovers a dead worker. The cost: no API redundancy and no continuous deployment yet.
+\end{itemize}
+\textbf{Result:} \num{0} known vulnerabilities (which took major upgrades); images \num{1.74\,GB $\to$ 315\,MB}
+(API/worker) and \num{2\,GB $\to$ 98\,MB} (web); \num{518} tests, each proven to catch what it claims (see
+\emph{Tools and AI}).
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.55\linewidth, height=4.2cm, xlabel={workers}, ylabel={sweep time (s)}, xtick={1,2,4},
+  ymin=0, ymax=19, xmin=0.8, xmax=4.2, tick label style={font=\scriptsize}, label style={font=\small},
+  legend style={font=\scriptsize, at={(0.98,0.97)}, anchor=north east, draw=none},
+  nodes near coords, every node near coord/.append style={font=\scriptsize}]
+\addplot[color=accent, thick, mark=*, point meta=explicit symbolic] coordinates
+  {(1,17.43)[17.4] (2,11.70)[11.7] (4,8.69)[8.7]};
+\addlegendentry{measured (median of 3)}
+\addplot[color=muted, dashed, mark=none, nodes near coords={}] coordinates {(1,17.43) (2,8.715) (4,4.3575)};
+\addlegendentry{ideal (linear)}
+\end{axis}
+\end{tikzpicture}
+\caption{One 20-run sweep (5,000 steps each). The gap to the ideal line is the shared frame-write path.}
+\end{figure}
+
+\section{What didn't work, and what's next}
+\begin{itemize}
+\item \textbf{Faster frame writes.} Writing frames takes 85\,\% of a run. A prototype ruled out commit latency
+  and found Postgres \texttt{COPY} only about 20\,\% faster, so the cost is mostly in Python (building rows and
+  JSON). Next: profile that path, then fix what it shows.
+\item \textbf{Kubernetes and continuous deployment.} Manifests with two API replicas and N workers on a local
+  cluster; images pushed per commit, deployed to staging, promoted to production by the same image digest.
+\item \textbf{Deliberately not targeted:} linear programming, expanding the query language, and parallelism
+  within a single run (runs are parallel across workers instead).
+\end{itemize}
+\review{closing items}
+
+\section{Tools and AI}
+I used Claude Code as my only AI tool, one session at a time and without subagents, to stay within a Claude Pro
+budget. \textbf{Directing:} a single build guide, \texttt{CLAUDE.md}, held what the agent needed each session:
+the original defects measured before anything changed, the settled decisions (``don't revisit without a
+reason''), a frozen API contract, a plan with a ``done when'' check per task, and a list of things never to do.
+Agent sessions lose their context; the guide kept my decisions in force across them. Each phase ended in one
+pull request: I read the diff and the agent's summary and evidence, and merged only on green CI. I started with
+four agents working in parallel, couldn't follow how the pieces fit, and switched to one phase at a time. The
+bottleneck was my review, not the agent's speed.
+
+\textbf{Verifying:} after a batch of merges I added a rule that every test must be shown to fail when the
+behaviour it covers breaks, either by writing it first or by deliberately breaking the code
+(\texttt{scripts/mutate.py}). It caught tests that passed whatever the code did. Every number traces to a
+command and a commit, which caught the agent's own mistakes: a ``$-$33\,\%'' speedup that mixed measurements
+from different sessions was really $-$26\,\%, and a baseline of ``10 parser calls in 0.195\,s'' was 20 calls in
+0.08\,s once warm. Writing this report, I found the original README's ``separation 0.98--142'' was really the
+Moon's distance from the origin, not from Earth. \review{keep this example?} The agent also nearly opened a pull
+request on Sedaro's public repo, because \texttt{gh} defaulted to the second git remote; it now has to name the
+repo on every such command. \textbf{Next time,} I'd set the test rule on day one and track my hours.
+
+\textbf{Tools:} Claude Code, VS Code, git worktrees; GitHub Actions, Dependabot, \texttt{gh}; uv, cargo, npm,
+Docker Compose; py-spy, OpenTelemetry, Jaeger; puppeteer-core, Playwright, axe-core; tectonic for this PDF.
+
+\end{document}
