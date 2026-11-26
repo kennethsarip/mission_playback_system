@@ -60,7 +60,7 @@ the user control time.
 [`BUILT_HISTORY.md`](BUILT_HISTORY.md) has the detail of every milestone: decisions, surprises and evidence.
 
 ### Simulation correctness & performance
-- **Before:** Body1 ignored gravity, the timestep was stuck at 100, Body2's orbit radius swung 0.98–142 (should be ~60), and a run got quadratically slower with length (5,000 iterations: 1.78 s).
+- **Before:** Body1 (Earth) ignored gravity and slid 74.85 units off in a straight line, dragging the Moon's orbit with it, the timestep was stuck at 100, and a run got quadratically slower with length (5,000 iterations: 1.78 s).
 - **After (physics):**
   - Both bodies attract each other.
   - Steps adapt to the orbit: about 314 per orbit, based on the free-fall time.
@@ -172,7 +172,7 @@ the user control time.
 | Simulate 500 / 2000 / 5000 iterations | 0.03 / 0.31 / 1.78 s (quadratic; 3.53 s at 5000 with M2's correct physics) | **0.016 / 0.063 / 0.155 s** (linear) |
 | Simulator step cost, 2 / 8 / 32 bodies (M6) | 8.4–8.7 / 20.9–21.7 / 128–130 µs per body-step | **6.2–6.4 / 15.0–15.1 / 107–108 µs** (bit-identical frames) |
 | Simulation build (query parsing), 2 / 8 / 32 bodies | ~0.09 s warm for 2 bodies: one parser process per query, 10 per body (61 / 257 / 1,074 ms) | **3.7 / 4.3 / 8.8 ms**: one process per build |
-| Earth–Moon separation over 17 orbits (a stable ellipse is 61–67) | 0.98 – 142 | **61.07 – 66.59** |
+| Earth's drift from its start · Earth–Moon separation, over 17 orbits | 74.85 in a straight line (Earth ignores gravity) · 57.90 – 74.36 (its own defaults: Moon 10× too heavy) | **5.75** (the default start's small net momentum) · **61.07 – 66.59** (a stable ellipse) |
 | Max energy error over 17 orbits | 8.7 % | **0.00087 %** |
 | Time to submit a run (API response) | 0.18–0.28 s for 500 iterations, blocking until done | **0.007–0.018 s** for 5,000 (queued for a worker) |
 | Time until first data reaches a client | after the whole run | **0.44–0.95 s** over SSE; **1.27 s** from pressing Run to frames on screen |
