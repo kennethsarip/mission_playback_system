@@ -313,6 +313,21 @@ the video, and produce the zip.
 | M9.3 | **Final README.** What/why/results/decisions/what next/AI usage, with the evidence numbers and screenshots. Then a fresh-clone test: clone into a temp folder, `cp .env.example .env && make up`, run a scenario | A fresh clone works with one command | ☐ |
 | M9.4 | **Video + zip.** A ~5-minute script (problem → demo → architecture → evidence → trade-offs), recorded. `make dist` builds the zip from `git archive`, which excludes ignored files automatically | Zip has no `node_modules`/`target`/`__pycache__` | ☐ |
 
+
+**Video script (M9.4, ~5 min).** Before recording: `make up`, then `make demo`, and open the URLs it prints. Record at
+1440×900. Times are targets, not limits.
+
+| Time | Show | Say |
+|---|---|---|
+| 0:00–0:30 | The upstream repo's two-body form; then this README's TL;DR | Sedaro Nano ran the whole simulation inside one HTTP request, saved it as one string, showed nothing until it ended, and its physics was wrong. I turned it into live mission playback. |
+| 0:30–1:45 | Builder: pick *Inner solar system*, watch the preview; change a velocity and see the arrow move; **Run simulation** | You build a scenario with a live preview of the starting state. Run queues it and answers in milliseconds; a worker picks it up. |
+| | Run page as it streams: status strip, trajectories drawing, Pause, drag the timeline, 4×, Follow live | Frames stream in over Server-Sent Events as they're computed. One clock drives every chart; scrubbing ahead fetches just that window. |
+| 1:45–2:45 | Builder: tick **Run as a sweep** (Moon `velocity.y`, 5 values) → sweep page fills in → **Compare extremes** | A sweep runs the scenario once per value. The page follows all five runs over one connection, charts energy drift and closest approach against the value, and compare puts the two extremes on one clock, matched by simulation time. |
+| | **Run history**: drift column, a sweep link | Every run is kept, with a quality score: energy drift. |
+| 2:45–3:45 | README "How it fits together"; `make obs` → Jaeger, one run's trace | Postgres is both the store and the job queue: workers claim with SKIP LOCKED and wake on NOTIFY. One trace follows a run from the click, through the queue, to the last frame batch, and it showed that 85 % of a run's time is writing frames. |
+| 3:45–4:30 | README Results table | The evidence: energy error 8.7 % → 0.00087 %, 5,000 steps 3.5 s → 0.155 s, first data in under a second, queue wait 657 → 7 ms, images 1.7 GB → 315 MB non-root, 536 tests each proven to fail when what it guards breaks, 0 known vulnerabilities, 0 accessibility violations. Four workers run a 20-run sweep 2× faster; the shared database write path caps it. |
+| 4:30–5:00 | README "What I'd do with more time" | Trade-offs: Flask kept, SSE over WebSockets, Postgres instead of a broker. Next: faster frame writes (the measured bottleneck), continuous deployment, Kubernetes. |
+
 ## 11. Evidence log
 Every number claimed in the README must appear here (or in `BUILT_HISTORY.md` for merged milestones) with its command.
 Append rows; never edit old ones. The rows below are the original code's baseline, used as "before" numbers.

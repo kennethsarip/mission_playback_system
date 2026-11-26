@@ -1,20 +1,23 @@
 # Sedaro Nano: Live Mission Playback
 
-> Take-home submission for Sedaro. *In progress: this README is updated as each piece lands. ⏳ marks parts not done yet.*
+> Take-home submission for Sedaro.
+
+![The run dashboard: a five-body inner solar system replaying on one clock](files/screenshots/run.png)
 
 ## TL;DR
 Sedaro Nano ran a two-body simulation synchronously inside an HTTP request, stored the whole result as one JSON
 string, and showed it only after it finished. Its physics also drifted badly: one body ignored gravity and the
-timestep was 100.
+timestep was stuck at 100.
 
 I turned it into **live mission playback**:
-- Build an N-agent scenario.
-- Launch it as a background job.
-- Watch it stream in live with play/pause/scrub/speed.
-- Compare and sweep runs.
+- Build a 1–32-body scenario, with a live preview of its starting state.
+- Launch it as a background job; a worker tier runs it from a Postgres queue.
+- Watch it stream into the browser as it computes, with play/pause/scrub/speed on one shared clock.
+- Browse past runs, compare two on one clock, and sweep a parameter across up to 20 runs.
 
-This is backed by a queue-based worker tier, chunked time-series storage, end-to-end tracing, CI, hardened
-containers, and a clustered deployment. ⏳
+Underneath: correct, reproducible physics (energy error 8.7 % → 0.00087 %), frames stored as rows and streamed
+over Server-Sent Events, end-to-end tracing, CI on every push, hardened non-root containers, and 536 tests, each
+proven to fail when the behaviour it guards breaks.
 
 ## Run it
 ```sh
@@ -30,9 +33,31 @@ computed. Pause, drag the timeline, change speed, or tick **Follow live**. The A
 **Tracing:** `make obs` runs the same stack plus Jaeger, with tracing on. Open http://localhost:16686 and pick
 `sedaro-nano-worker`: each run is one trace, from the `POST` through the queue and every frame batch.
 **Scaling:** `scripts/bench_sweep.sh` times one 20-run sweep with 1 worker vs 4 on the running stack.
+**Demo data:** `make demo` seeds three runs and a five-value sweep, so every page has something to show.
+
+| Builder with live preview | Sweep: one run per value |
+|---|---|
+| ![Builder](files/screenshots/builder.png) | ![Sweep](files/screenshots/sweep.png) |
+| **Run history** | **Compare two runs on one clock** |
+| ![History](files/screenshots/history.png) | ![Compare](files/screenshots/compare.png) |
+
+## How it fits together
+```
+ Browser (React)  ── POST /runs, /sweeps ──▶  API (Flask + gunicorn)  ── insert run, NOTIFY ──▶  Postgres
+   builder · playback · history                validate (Pydantic) → 202                     runs · frames · sweeps
+   compare · sweep pages                        SSE: replay stored frames,                     (the runs table is
+        ▲                                            then tail live  ◀── LISTEN/NOTIFY ────────   the job queue)
+        └──── GET /runs/{id}/stream (SSE) ──────────┘                                                ▲   │
+                                                                     Worker(s): claim (SKIP LOCKED),  │   │
+                                                                     simulate, insert frames in       ┘   ▼
+                                                                     batches of 100 steps + NOTIFY ◀──────┘
+```
+The worker tier takes simulations out of the HTTP request and scales horizontally. Frames as rows make runs
+queryable by time range and streamable. SSE gets data to the browser as it's computed, and the playback clock lets
+the user control time.
 
 ## What changed and why
-Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HISTORY.md) has the detail of every completed milestone, and [`CLAUDE.md`](CLAUDE.md) §10 has the remaining plan.
+[`BUILT_HISTORY.md`](BUILT_HISTORY.md) has the detail of every milestone: decisions, surprises and evidence.
 
 ### Simulation correctness & performance
 - **Before:** Body1 ignored gravity, the timestep was stuck at 100, Body2's orbit radius swung 0.98–142 (should be ~60), and a run got quadratically slower with length (5,000 iterations: 1.78 s).
@@ -59,7 +84,7 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
 
 ### Data & background jobs
 - **Before:** each run executed inside the HTTP request and was saved as one JSON string in one SQLite row. Only the latest run could be retrieved.
-- **After (so far):**
+- **After:**
   - `POST /runs` validates the scenario, queues it in Postgres and answers `202` in ~10 ms. A separate **worker**
     process runs it. Every run is listed with its status (`GET /runs`, paginated), not just the latest.
   - Each step is stored as a row per agent (`frames`), ready to be queried by time range and streamed.
@@ -83,7 +108,7 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
 
 ### Platform: CI, observability, security, deployment
 - **Before:** no CI, no tests beyond doctests, a debug server running as root, only two timing log lines, and 28 known-vulnerable dependencies (24 npm, 3 Python, 1 Rust warning).
-- **After (so far):**
+- **After:**
   - Every push and PR runs lint, tests, a dependency audit and a Docker build in GitHub Actions. `make check` runs the same checks locally.
   - Dependencies are at **0 known vulnerabilities**. That took major upgrades (Vite 7, React Router 7, Plotly 4), plus a fix for chart titles that Plotly 3+ would otherwise have silently dropped.
   - Dependabot keeps all five ecosystems current.
@@ -102,7 +127,8 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
     unprivileged nginx). That cut them from **1.74 GB to 315 MB** (API/worker) and **2 GB to 98 MB** (web).
     Containers run with a read-only root filesystem, every Linux capability dropped and `no-new-privileges`, and
     start in order on healthchecks. CI fails if an image doesn't declare a non-root user.
-  - ⏳ Clustering.
+  - **Scaling, measured:** the same 20-run sweep takes 17.4 s with 1 worker and 8.7 s with 4 (2.0×). It's
+    sublinear because every worker writes frames to one Postgres, and workers wait on it about half the time.
 - **Why it matters:** this is the production-MR quality bar, and performance claims are backed by traces and profiles.
 
 ### Frontend: scenario builder & live playback
@@ -152,13 +178,14 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
 | Time until first data reaches a client | after the whole run | **0.44–0.95 s** over SSE; **1.27 s** from pressing Run to frames on screen |
 | Wait before a worker starts a queued run | up to 1 s (median 657 ms, polling) | **7 ms** median (`LISTEN`/`NOTIFY`) |
 | Container images: API/worker · web | 1.74 GB · 2 GB, all running as root | **315 MB · 98 MB**, non-root, read-only filesystem |
-| Automated tests, each proven to fail when its behavior breaks | 4 pytest + 1 cargo (doctests) | **518** (311 pytest, 15 cargo, 192 vitest) |
+| Automated tests, each proven to fail when its behavior breaks | 4 pytest + 1 cargo (doctests) | **536** (311 pytest, 15 cargo, 210 vitest) |
 | A 20-run sweep (5,000 iterations each), 1 → 2 → 4 workers | one run at a time, inside the request | **17.4 → 11.7 → 8.7 s** (2.0× at 4 workers). Sublinear because every worker writes frames to one Postgres, and workers wait on it about half the time |
 | Known-vulnerable dependencies (`npm audit`, `pip-audit`, `cargo audit`) | 24 npm (2 critical, 14 high) + 3 Python | **0** |
+| Accessibility (axe, WCAG A/AA, contrast included, main pages) | not measured | **0 violations** |
 
-Every number links back to a command in [`BUILT_HISTORY.md`](BUILT_HISTORY.md) (completed milestones) or [`CLAUDE.md`](CLAUDE.md) §11 (original-code baseline).
+Every number links back to the command that produced it in [`BUILT_HISTORY.md`](BUILT_HISTORY.md) or [`CLAUDE.md`](CLAUDE.md) §11.
 
-## What I'd do with more time ⏳
+## What I'd do with more time
 - **Continuous deployment.** CI tests and builds every push, but publishes nothing. Next: on merge to `main`, push the
   images to GHCR tagged with the commit and deploy that exact tag to staging. Run migrations first, then
   smoke-test it. Promote the same image digest to prod behind an approval, and roll back by redeploying the
@@ -171,7 +198,11 @@ Every number links back to a command in [`BUILT_HISTORY.md`](BUILT_HISTORY.md) (
   N workers, Postgres as a StatefulSet, Jaeger, and config in a ConfigMap/Secret. The demo would kill pods mid-run
   and show runs still finishing. The heartbeat/reclaim logic (M3) already handles a dead worker.
 
-## Tools & AI usage ⏳
+## Tools & AI usage
 Built with Claude Code. [`CLAUDE.md`](CLAUDE.md) is the build guide the agent works from: the architecture, the
 milestone plan with live status, and the rules. Milestones were built one at a time, with a second git worktree
-session only where two milestones touch disjoint files. ⏳ What worked, and what I reviewed or changed by hand.
+session only where two milestones touch disjoint files.
+
+<!-- Author's section, to be written by the author before submission. Suggested outline:
+     what the AI did well, what you reviewed or changed by hand, decisions you made yourself
+     (scope cuts, UI choices), and where you had to correct it. -->
