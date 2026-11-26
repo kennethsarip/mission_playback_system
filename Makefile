@@ -114,6 +114,7 @@ profile:
 	scripts/profile.sh current after-2-bodies-50000 50000
 	scripts/profile.sh current after-32-bodies-500 500 32
 
-# The submission write-up: writeup/writeup.tex → writeup/writeup.pdf (tectonic, no TeX install needed).
+# The submission write-up: writeup/writeup.tex → WRITEUP.pdf at the repo root, next to the README, where reviewers
+# look first (tectonic, no TeX install needed). Commit the PDF so `make dist` includes it.
 writeup:
-	cd writeup && tectonic writeup.tex
+	cd writeup && tectonic writeup.tex && mv writeup.pdf ../WRITEUP.pdf

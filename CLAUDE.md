@@ -2,7 +2,7 @@
 
 The single source of truth for building this project: what we're building, how it fits together, the remaining
 milestone plan with live status, and the rules. `README.md` is the reviewer-facing summary (how to run, results, next
-steps). `writeup/writeup.tex` (built to `writeup/writeup.pdf`) is the submission write-up: the key changes, why, and
+steps). `writeup/writeup.tex` (built to `WRITEUP.pdf` at the root) is the submission write-up: the key changes, why, and
 how Claude Code was used. `BUILT_HISTORY.md` records each completed milestone. There are no other docs.
 
 **Every session:** read §1–§3 → find the current milestone in §10 (first one not ✅) → run the §6 checks before
@@ -142,7 +142,7 @@ scripts/bench_sweep.sh  M8.1: times one sweep with 1 vs N compose workers (media
 Makefile                lint / test / audit / check / fmt / up (§6)
 .github/                ci.yml (Rust, Python, web, audit, Docker jobs) · dependabot.yml
 BUILT_HISTORY.md        Merged milestones + dependency updates: decisions, findings, evidence (template inside)
-writeup/                The submission write-up: writeup.tex → writeup.pdf (`make writeup`, tectonic); commit both
+writeup/                The submission write-up's LaTeX source → WRITEUP.pdf at the root (`make writeup`); commit both
 files/perf/             Flamegraphs (.svg) + collapsed stacks (.folded) from `make profile`
 files/design/           Visual references for M9.1 (font/colour/layout target); not shipped in the UI
 ```

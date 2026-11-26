@@ -3,17 +3,16 @@
 I turned Sedaro Nano from a simulation that ran inside a single web request into a **live mission playback**
 platform, where simulations of up to 32 bodies run as background jobs and stream into the browser as they compute.
 
-![The run page: a five-body inner solar system replaying on one clock](files/screenshots/run.png)
+## Start here
+| | |
+|---|---|
+| 📄 **Write-up** | [**`WRITEUP.pdf`**](WRITEUP.pdf), in this folder: the key changes, why I made them, and how I used Claude Code and the other tools (about 2 pages) |
+| 🎥 **Video** | *link to be added* |
+| ▶️ **Run it** | [Run it](#run-it), below: one command with Docker |
+| 📊 **Results** | [Results](#results), below |
+| 🗂️ **Detail** | [`BUILT_HISTORY.md`](BUILT_HISTORY.md) records each build phase with its decisions and evidence, and [`CLAUDE.md`](CLAUDE.md) is the build guide Claude Code worked from |
 
-## What's in this submission
-- **Code:** this repository.
-- **How to run it:** [Run it](#run-it), below.
-- **Video:** *link to be added.*
-- **Write-up:** [`writeup/writeup.pdf`](writeup/writeup.pdf) explains the key changes, why I made them and how I
-  used Claude Code and the other tools.
-- **Results:** [Results](#results), below.
-- **Detail:** [`BUILT_HISTORY.md`](BUILT_HISTORY.md) records each build phase with its decisions and evidence, and
-  [`CLAUDE.md`](CLAUDE.md) is the build guide Claude Code worked from.
+![The run page: a five-body inner solar system replaying on one clock](files/screenshots/run.png)
 
 ## Run it
 Requires Docker, with ports 3030 and 8000 free.
@@ -71,5 +70,5 @@ Each number traces to the command that produced it in [`BUILT_HISTORY.md`](BUILT
   smoke test and promote the same images to production, with rollback by redeploying the previous tag.
 
 ## Tools and AI usage
-How I used Claude Code and the other tools is described in the last section of the
-[write-up](writeup/writeup.pdf).
+How I used Claude Code and the other tools is described in the last section of
+[`WRITEUP.pdf`](WRITEUP.pdf).
