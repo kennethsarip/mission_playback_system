@@ -41,16 +41,18 @@
 {\color{muted}Take-home write-up \textperiodcentered{} Kenneth Sarip \textperiodcentered{} SWE internship}
 
 This is my take-home submission of \textbf{Sedaro Nano: Live Mission Playback} for the SWE internship
-position. In this project, I set the scope, made the architectural decisions and wrote the rules for the AI
-agents that wrote the code, tests and docs. I reviewed each phase and checked the agents' claims.
+position. I spent about 1--2 hours planning and 8--10 hours building, with breaks in between. That is more than
+the suggested 6 hours: I enjoyed building this project and wanted a deliverable I was happy with. I set the
+scope, made the architectural decisions and reviewed every phase; I used Claude Code to write the code, tests
+and docs, and checked its claims along the way.
 
 \section{Live Mission Playback}
 Sedaro Nano ran a two-body simulation inside an HTTP request, saved the result as one JSON string and showed
 nothing until it finished. Its physics was also wrong: Earth ignored the Moon's gravity and every step was 100
-time units long. \review{purpose sentence} I turned it into \textbf{live mission playback}: build a scenario of
-1--32 bodies, run it as a background job, and watch it stream into the browser as it computes, with
-play/pause, scrubbing and speed on one shared clock, then browse, compare and sweep past runs. The point is
-that an engineer sees a run while it is still computing and controls time, as in a Sedaro Dashboard.
+time units long. \textbf{The goal of live mission playback:} simulate up to 32 bodies under real physics,
+watch each run stream into the browser while it computes, control time with play/pause, scrubbing and speed on
+one shared clock, and then look back through the history of runs and compare their results side by side or
+across a parameter sweep, much as a Sedaro Dashboard does for a mission.
 
 \begin{figure}[h]
 \centering
@@ -103,7 +105,7 @@ computes, and the browser receives them live over Server-Sent Events (SSE).}
 \end{center}
 
 \section{How it was built}
-I spent about 1--2 hours planning and 8--10 hours building, with breaks. I built in ten phases, each ending
+I built in ten phases, each ending
 in something that ran end to end and merged through a pull request with green CI. \textbf{First, a safety
 net:} CI, linting, tests, and upgrades that took 28 vulnerable dependencies to 0, so every later change was
 checked. \textbf{Then correct physics}, because streaming wrong orbits live is worse than not streaming them.
@@ -251,39 +253,47 @@ multi-stage, non-root images with a read-only filesystem and every Linux capabil
 \caption{One 20-run sweep (5,000 steps each). The gap to the ideal line is the shared frame-write path.}
 \end{figure}
 
-\section{What didn't work, and what's next}
+\section{What could come next}
+All three were planned in detail and cut for time. They are ordered by measured payoff.
 \begin{itemize}
-\item \textbf{Faster frame writes.} Writing frames takes 85\,\% of a run. A prototype ruled out commit latency
-  and found Postgres \texttt{COPY} only about 20\,\% faster, so the cost is mostly in Python (building rows and
-  JSON). Next: profile that path, then fix what it shows.
-\item \textbf{Kubernetes and continuous deployment.} Manifests with two API replicas and N workers on a local
-  cluster; images pushed per commit, deployed to staging, promoted to production by the same image digest.
-\item \textbf{Deliberately not targeted:} linear programming, expanding the query language, and parallelism
-  within a single run (runs are parallel across workers instead).
+\item \textbf{Faster frame writes.} Writing frames is 85\,\% of a run and the reason four workers give only
+  2.0\texttimes. \emph{Pro:} every run gets shorter and more workers actually help. \emph{Con:} the write path
+  carries the streaming guarantees (one transaction per batch, an ownership check, a notification), so a faster
+  path must keep them. A prototype already showed Postgres \texttt{COPY} is only about 20\,\% faster, so the
+  first step is profiling the Python side, not swapping the database call.
+\item \textbf{Kubernetes.} Two API replicas, N workers and Postgres with a volume on a local cluster.
+  \emph{Pro:} losing an API instance no longer takes the UI down, and a killed worker's run is visibly
+  recovered. \emph{Con:} more infrastructure to run and review, and a heavier start than one
+  \texttt{docker compose} command for a reviewer.
+\item \textbf{Continuous deployment.} On merge, publish the images tagged by commit, deploy to staging, run a
+  smoke test, and promote the same image to production; rollback is redeploying the previous tag.
+  \emph{Pro:} every merge is live and tested without manual steps. \emph{Con:} it needs a hosted environment and
+  secrets, so it pays off only once there is somewhere to deploy.
 \end{itemize}
-\review{closing items}
+\textbf{Direction:} from watching one run toward analysing many: larger sweeps on a cluster, with results that
+can be queried and compared like Sedaro's Series Data.
 
-\section{Tools and AI}
-I used Claude Code as my only AI tool, one session at a time and without subagents, to stay within a Claude Pro
-budget. \textbf{Directing:} a single build guide, \texttt{CLAUDE.md}, held what the agent needed each session:
-the original defects measured before anything changed, the settled decisions (``don't revisit without a
-reason''), a frozen API contract, a plan with a ``done when'' check per task, and a list of things never to do.
-Agent sessions lose their context; the guide kept my decisions in force across them. Each phase ended in one
-pull request: I read the diff and the agent's summary and evidence, and merged only on green CI. I started with
-four agents working in parallel, couldn't follow how the pieces fit, and switched to one phase at a time. The
-bottleneck was my review, not the agent's speed.
-
-\textbf{Verifying:} after a batch of merges I added a rule that every test must be shown to fail when the
-behaviour it covers breaks, either by writing it first or by deliberately breaking the code
-(\texttt{scripts/mutate.py}). It caught tests that passed whatever the code did. Every number traces to a
-command and a commit, which caught the agent's own mistakes: a ``$-$33\,\%'' speedup that mixed measurements
-from different sessions was really $-$26\,\%, and a baseline of ``10 parser calls in 0.195\,s'' was 20 calls in
-0.08\,s once warm. Writing this report, I found the original README's ``separation 0.98--142'' was really the
-Moon's distance from the origin, not from Earth. \review{keep this example?} The agent also nearly opened a pull
-request on Sedaro's public repo, because \texttt{gh} defaulted to the second git remote; it now has to name the
-repo on every such command. \textbf{Next time,} I'd set the test rule on day one and track my hours.
-
-\textbf{Tools:} Claude Code, VS Code, git worktrees; GitHub Actions, Dependabot, \texttt{gh}; uv, cargo, npm,
-Docker Compose; py-spy, OpenTelemetry, Jaeger; puppeteer-core, Playwright, axe-core; tectonic for this PDF.
+\section{How I used Claude Code and the tools}
+I used Claude Code to write the code, tests and docs; the planning, the decisions and the review were mine.
+\begin{enumerate}
+\item \textbf{Plan.} I read the code, measured its defects, chose the headline feature, and wrote a build guide
+  (\texttt{CLAUDE.md}) that Claude Code read every session: the architecture, the API contract, the settled
+  decisions, a phase plan with a ``done when'' check for each task, and the rules, such as ``every test must be
+  shown to fail when its behaviour breaks'' and ``every number needs the command that produced it''.
+\item \textbf{Build one phase at a time.} Claude Code implemented each phase on its own branch. I first tried
+  four sessions in parallel, but couldn't follow how the pieces fit, so I switched to one at a time.
+\item \textbf{Review.} Each phase ended in a pull request: I read the diff and the summary with its evidence,
+  and merged only when CI was green.
+\item \textbf{Check the claims.} Numbers that didn't add up were re-measured, and a few of Claude Code's
+  figures were corrected that way before they reached the README.
+\item \textbf{Record.} Each merged phase went into \texttt{BUILT\_HISTORY.md} with its decisions and evidence,
+  so the next session started from facts rather than memory.
+\end{enumerate}
+\textbf{Tools in the stack.} \emph{Build and check:} uv (Python pinned to 3.12), cargo and npm, with pytest,
+Vitest, ruff, ESLint and clippy behind one \texttt{make check}, which GitHub Actions runs on every push along
+with dependency audits; Dependabot keeps dependencies current. \emph{Run:} Docker Compose starts Postgres, the
+Flask API, the workers and the web app, and \texttt{--scale worker=N} adds workers. \emph{Measure:} py-spy
+flamegraphs for the simulator, OpenTelemetry traces in Jaeger for a run across the API and the worker,
+headless Chrome (puppeteer, Playwright) for in-browser timing and screenshots, and axe for accessibility.
 
 \end{document}
