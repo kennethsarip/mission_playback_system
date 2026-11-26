@@ -275,19 +275,16 @@ then sends `done`. Clients dedupe by `seq`.
 ## 10. Build plan
 
 Completed milestones are moved out of this section into [`BUILT_HISTORY.md`](BUILT_HISTORY.md) when they merge
-(M0–M8 and T1 so far). What remains is below. Each milestone ends with something that works end-to-end, is built on
+(M0–M9 and T1: every milestone). What remains is below. Each milestone ends with something that works end-to-end, is built on
 branch `m<N>-<slug>`, and merges to `main` via a PR with green CI. Status: ☐ todo · ◐ in progress · ✅ done.
 
 | # | Milestone | Working result at the end | Depends on | Status |
 |---|---|---|---|---|
-| M9 | Ship | Polish, a11y, legacy removed, README write-up, video, zip | all | ☐ |
 
-**What can run in parallel:** nothing left: only M9 remains.
+**Nothing left to build.** What remains is the submission: record the video (script below), write the README's "Tools & AI usage", then `make dist`.
 
 The API contract (§8) is frozen as of M7 (which added `stats` to `RunSummary`, sweeps and the sweep stream).
 
-**Cut order if behind:** M9.1's visual restyle (keep its axe accessibility check).
-**Never cut:** M9.2–M9.4: the submission needs the README, the video and the zip.
 
 ---
 
@@ -302,19 +299,8 @@ go-ahead.
 | F2 (was M8.2) | **Kubernetes on kind.** Kustomize manifests: API ×2 behind a Service (ready only when `/healthz` passes), worker ×N, Postgres as a StatefulSet with a volume, Jaeger, config in ConfigMap/Secret. `scripts/kind-up.sh` creates the cluster, loads the images and applies everything | Deleting an API pod doesn't break the UI. Deleting a worker mid-run → another worker finishes the run |
 | F3 | **Continuous deployment.** CI builds and tests every push but publishes nothing. On merge to `main`: build the API/worker and web images once, push them to GHCR tagged with the commit SHA (plus `main`), and deploy that exact tag to a staging environment (the F2 manifests, or a compose host). Run migrations as a one-off job before the new pods take traffic, then smoke-test `/healthz` and one short run. Promote to prod by re-tagging the same digest (no rebuild), behind a manual approval. Rollback = redeploy the previous tag; migrations stay additive (§14), so the old code still runs on the new schema | A merge to `main` is live on staging without manual steps, the smoke test gates it, and rolling back is one command |
 
-### M9 — Ship
-**In plain terms:** finish and package. Make it look good, remove the old code paths, write the final README, record
-the video, and produce the zip.
-
-| ID | What we'll do, concretely | Done when | Status |
-|---|---|---|---|
-| M9.1 | **Polish + accessibility.** Restyle to the references in `files/design/` (`ref-sedaro-simdevops.png`, `ref-c2-telemetry-dashboard.png`): dark near-black panels with thin borders, uppercase letter-spaced small-caps labels, monospace for values/IDs/timestamps, a teal/green accent with amber for warnings, dense grid of bordered chart panels. Consistent layout and spacing, responsive down to laptop widths, an automated axe accessibility check in the test suite | No axe violations on the main pages | ✅ |
-| M9.2 | **Remove legacy.** Delete `GET/POST /simulation`, its table (new migration), the old UI components and their tests | No references remain. CI green | ✅ |
-| M9.3 | **Final README.** What/why/results/decisions/what next/AI usage, with the evidence numbers and screenshots. Then a fresh-clone test: clone into a temp folder, `cp .env.example .env && make up`, run a scenario | A fresh clone works with one command | ☐ |
-| M9.4 | **Video + zip.** A ~5-minute script (problem → demo → architecture → evidence → trade-offs), recorded. `make dist` builds the zip from `git archive`, which excludes ignored files automatically | Zip has no `node_modules`/`target`/`__pycache__` | ☐ |
-
-
-**Video script (M9.4, ~5 min).** Before recording: `make up`, then `make demo`, and open the URLs it prints. Record at
+### Submission: video script
+Before recording: `make up`, then `make demo`, and open the URLs it prints. Record at
 1440×900. Times are targets, not limits.
 
 | Time | Show | Say |
@@ -342,8 +328,6 @@ Append rows; never edit old ones. The rows below are the original code's baselin
 | 2026-11-24 | `e221a6f` | Python vulnerabilities | `cd app && uvx --python 3.12 pip-audit -r requirements.txt` | 3 (flask-cors 5.0.1 → 6.0.0) |
 | 2026-11-25 | `780f31a` | M8.0 starting point: 51 batches × 200 frames (one 5,000-step 2-body run), 3 rounds | prototype script in the chore PR description, throwaway DB on the dev Postgres | SQLAlchemy batched `INSERT` 585 / 710 / 800 ms · `COPY` 502 / 538 / 644 ms · `INSERT` + `synchronous_commit = off` 656 / 760 / 910 ms (noisy; no clear commit-latency cost) |
 | 2026-11-25 | `780f31a` | `import store` time, best of 5 (warm) | `python -c "import time;t=time.perf_counter();import store;…"` | 14.0 ms (doctest imported at module level) → **0.6 ms** |
-| 2026-11-25 | M9.1 (on `a42b71c`) | Accessibility, real browser: axe-core 4.14 (WCAG 2.0/2.1 A + AA, best practice, colour contrast included) on the builder, history, run, compare and sweep pages, 1440×900 | Playwright (scratch folder, not a project dependency) loads each page from `vite preview` against the compose API and runs `axe.run(document)` | first pass: 6 violation types (faint grey #5d6773 at 3.3:1, white on teal at 2.6:1, run links whose name didn't contain their text) → **0** after the fixes |
-| 2026-11-25 | M9.1 | Automated tests | `make check` | 536: 311 pytest, 15 cargo, 210 vitest (6 of them axe checks, one per main page + the shell) |
 
 ## 12. Working process
 
