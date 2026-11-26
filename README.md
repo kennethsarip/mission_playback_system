@@ -7,7 +7,7 @@ platform, where simulations of up to 32 bodies run as background jobs and stream
 | | |
 |---|---|
 | 📄 **Write-up** | [**`WRITEUP.pdf`**](WRITEUP.pdf), in this folder: the key changes, why I made them, and how I used Claude Code and the other tools (about 2 pages) |
-| 🎥 **Video** | *link to be added* |
+| 🎥 **Video** | [**Watch on Loom**](https://www.loom.com/share/0f2a8889c0774a0f9c3627cceefd1316): the app in action and the key design decisions |
 | ▶️ **Run it** | [Run it](#run-it), below: one command with Docker |
 | 📊 **Results** | [Results](#results), below |
 | 🗂️ **Detail** | [`BUILT_HISTORY.md`](BUILT_HISTORY.md) records each build phase with its decisions and evidence, and [`CLAUDE.md`](CLAUDE.md) is the build guide Claude Code worked from |
