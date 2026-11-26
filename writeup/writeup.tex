@@ -12,21 +12,15 @@
 \pgfplotsset{compat=1.18}
 \usepackage{enumitem}
 \usepackage{titlesec}
-\usepackage{booktabs}
-\usepackage{tabularx}
 \usepackage[hidelinks]{hyperref}
 \usepackage{caption}
 
 \definecolor{accent}{HTML}{0F7B6C}
 \definecolor{muted}{HTML}{5F6B73}
-\definecolor{warn}{HTML}{B7791F}
 
-% Draft-only marker for text the developer still has to confirm. Remove before submitting.
-\newcommand{\review}[1]{{\color{warn}\textbf{[REVIEW:} #1\textbf{]}}}
-\newcommand{\domains}[1]{{\small\color{muted}\textsc{#1}}}
-\newcommand{\num}[1]{\textbf{#1}}
+\newcommand{\areas}[1]{{\normalfont\small\color{muted}(#1)}}
 
-\setlist{nosep,leftmargin=1.2em}
+\setlist{nosep,leftmargin=1.4em}
 \titleformat{\section}{\large\bfseries\color{accent}}{}{0pt}{}
 \titleformat{\subsection}{\normalsize\bfseries}{}{0pt}{}
 \titlespacing*{\section}{0pt}{8pt}{3pt}
@@ -38,21 +32,29 @@
 \begin{document}
 
 {\LARGE\bfseries Sedaro Nano: Live Mission Playback}\\[2pt]
-{\color{muted}Take-home write-up \textperiodcentered{} Kenneth Sarip \textperiodcentered{} SWE internship}
+{\color{muted}Take-home write-up by Kenneth Sarip for the SWE internship}
 
 This is my take-home submission of \textbf{Sedaro Nano: Live Mission Playback} for the SWE internship
-position. I spent about 1--2 hours planning and 8--10 hours building, with breaks in between. That is more than
-the suggested 6 hours: I enjoyed building this project and wanted a deliverable I was happy with. I set the
-scope, made the architectural decisions and reviewed every phase; I used Claude Code to write the code, tests
-and docs, and checked its claims along the way.
+position. I spent more than the expected 6 hours on this project, about 1 to 2 hours planning and 8 to 10 hours
+building with breaks in between, because I enjoyed building it and wanted a deliverable I was happy with. I set
+the scope, made the architectural decisions and reviewed every phase of the work. I used Claude Code to write
+the code, tests and documentation, and I checked its claims along the way.
+
+This write-up focuses on why each change was made, which alternatives I considered and what each choice cost.
+The README has the full table of results and the instructions for running the project.
 
 \section{Live Mission Playback}
 Sedaro Nano ran a two-body simulation inside an HTTP request, saved the result as one JSON string and showed
-nothing until it finished. Its physics was also wrong: Earth ignored the Moon's gravity and every step was 100
-time units long. \textbf{The goal of live mission playback:} simulate up to 32 bodies under real physics,
-watch each run stream into the browser while it computes, control time with play/pause, scrubbing and speed on
-one shared clock, and then look back through the history of runs and compare their results side by side or
-across a parameter sweep, much as a Sedaro Dashboard does for a mission.
+nothing until the run had finished. Its physics was also wrong, because Earth ignored the Moon's gravity and
+every step was 100 time units long. The goal of Live Mission Playback is to simulate up to 32 bodies under real
+physics, watch each run stream into the browser while it computes, and control time with play, pause, scrubbing
+and speed on one shared clock. Afterwards, a user can look back through the history of runs and compare the
+results side by side or across a parameter sweep, much as a Sedaro Dashboard does for a mission.
+
+I chose one headline feature over several smaller improvements because it reaches every layer of the stack.
+Live playback needs correct physics, a way to run simulations outside the request, storage that can be read
+while it is still being written, a way to push data to the browser, and a user interface built around time.
+Each change described below exists to make one of those possible.
 
 \begin{figure}[h]
 \centering
@@ -72,123 +74,131 @@ across a parameter sweep, much as a Sedaro Dashboard does for a mission.
   \draw[arr] (bf) -- (bs);
   % After
   \node[font=\small\bfseries, right=6.2cm of bt] (at) {After};
-  \node[box=6.4cm, below=0.2cm of at, fill=accent!8] (ab) {Browser: \textbf{\textcircled{\tiny 1}} scenario builder \textperiodcentered{}
-    \textbf{\textcircled{\tiny 6}} one clock drives every chart};
-  \node[box=6.4cm, below=0.9cm of ab, fill=accent!8] (aa) {API: \textbf{\textcircled{\tiny 2}} validate, queue, answer 202 \textperiodcentered{}
-    \textbf{\textcircled{\tiny 5}} replay stored frames, then stream new ones};
-  \node[box=6.4cm, below=0.9cm of aa, fill=accent!8] (ap) {Postgres: \texttt{runs} (also the job queue) \textperiodcentered{}
+  \node[box=6.4cm, below=0.2cm of at, fill=accent!8] (ab) {Browser: scenario builder,\\
+    one clock drives every chart};
+  \node[box=6.4cm, below=0.9cm of ab, fill=accent!8] (aa) {API: validates, queues, answers 202,\\
+    replays stored frames, then streams new ones};
+  \node[box=6.4cm, below=0.9cm of aa, fill=accent!8] (ap) {Postgres: \texttt{runs} (also the job queue),\\
     \texttt{frames}: one row per body per step};
   \node[box=6.4cm, below=0.9cm of ap, fill=accent!8] (aw) {Worker $\times N$: Python physics + Rust query parser};
   \draw[arr] ([xshift=-14mm]ab.south) -- node[lbl, left] {POST /runs} ([xshift=-14mm]aa.north);
   \draw[arr] ([xshift=14mm]aa.north) -- node[lbl, right] {SSE stream} ([xshift=14mm]ab.south);
   \draw[arr] ([xshift=-14mm]aa.south) -- node[lbl, left] {run + NOTIFY} ([xshift=-14mm]ap.north);
   \draw[arr] ([xshift=14mm]ap.north) -- node[lbl, right] {LISTEN} ([xshift=14mm]aa.south);
-  \draw[arr] ([xshift=-14mm]ap.south) -- node[lbl, left] {\textbf{\textcircled{\tiny 3}} claim (SKIP LOCKED)} ([xshift=-14mm]aw.north);
-  \draw[arr] ([xshift=14mm]aw.north) -- node[lbl, right] {\textbf{\textcircled{\tiny 4}} frame batches\\+ NOTIFY} ([xshift=14mm]ap.south);
+  \draw[arr] ([xshift=-14mm]ap.south) -- node[lbl, left] {claim (SKIP LOCKED)} ([xshift=-14mm]aw.north);
+  \draw[arr] ([xshift=14mm]aw.north) -- node[lbl, right] {frame batches\\+ NOTIFY} ([xshift=14mm]ap.south);
 \end{tikzpicture}
 \caption{The design before and after. Runs leave the request, frames are stored as rows while the run
-computes, and the browser receives them live over Server-Sent Events (SSE).}
+computes, and the browser receives them live over Server-Sent Events.}
 \end{figure}
 
-\review{headline numbers}
-\begin{center}\small
-\begin{tabularx}{\linewidth}{@{}XXXXX@{}}
-\toprule
-\textbf{Energy error, 17 orbits} & \textbf{5,000-step run} & \textbf{First data on screen} &
-\textbf{Worker start delay} & \textbf{Known vulnerabilities} \\
-8.7\,\% $\to$ \num{0.00087\,\%} & 3.5\,s $\to$ \num{0.155\,s} & after the run $\to$ \num{1.27\,s} &
-657\,ms $\to$ \num{7\,ms} & 28 $\to$ \num{0} \\
-\domains{Modeling \& Sim} & \domains{Compiler \& Runtime} & \domains{Frontend \textperiodcentered{} Backend} &
-\domains{Workflows} & \domains{DevOps} \\
-\bottomrule
-\end{tabularx}
-\end{center}
-
 \section{How it was built}
-I built in ten phases, each ending
-in something that ran end to end and merged through a pull request with green CI. \textbf{First, a safety
-net:} CI, linting, tests, and upgrades that took 28 vulnerable dependencies to 0, so every later change was
-checked. \textbf{Then correct physics}, because streaming wrong orbits live is worse than not streaming them.
-\textbf{Then the data path, bottom-up:} runs as background jobs in Postgres, frames written while the run
-computes and streamed over SSE, and only then the playback UI on top. I froze the API contract between backend
-and frontend early. \textbf{Once it worked end to end, I proved and extended it:} profiles and traces to back
-the speed claims and find where time really goes, hardened production containers, run history, side-by-side
-comparison, parameter sweeps, and a worker-scaling benchmark. \textbf{Polish came last.} I cut Kubernetes,
-continuous deployment and a frame-write optimisation for time, and wrote each up as a next step.
+I built the project in ten phases. Each phase ended in something that ran end to end and was merged through a
+pull request with passing CI. The first phase added a safety net of CI, linting, tests and dependency upgrades,
+which took the number of known-vulnerable dependencies from 28 to 0, so that every later change would be
+checked. The second phase fixed the physics, because streaming wrong orbits live is worse than not streaming
+them at all. Next came the data path, built from the bottom up. Runs became background jobs in Postgres, frames
+were written while a run computed and were streamed to the browser, and only then was the playback interface
+built on top. I froze the API contract between the backend and the frontend early so that both sides could be
+built against it. Once the feature worked end to end, I used profiles and traces to find where the time really
+went, hardened the containers for production, and added run history, comparison, parameter sweeps and a
+benchmark of worker scaling. Visual polish came last. I cut Kubernetes, continuous deployment and a faster
+frame-write path to keep the scope reasonable, and I describe each of them at the end.
 
 \section{What changed, and why}
 
-\subsection{1. Runs become background jobs on streamable storage \domains{Backend \textperiodcentered{} Workflows}}
-\textbf{Before:} each run executed inside its HTTP request and was saved as one JSON string in one SQLite row;
-only the latest run could be read back. \textbf{After:} \texttt{POST /runs} validates the scenario, inserts a
-queued run and a notification in one transaction, and answers \texttt{202}. A worker claims it, writes frames
-in batches of 100 steps (each batch commits with a notification), and computes the run's quality stats as it
-streams, so a run is never read back. A worker whose heartbeat stops has its run retried; the simulator is
-deterministic, so recomputed frames are identical.
-\begin{itemize}
-\item \textbf{Postgres as the queue, not Celery/Redis.} One dependency, and queue state commits in the same
-  transaction as run state, so a job can't be lost or duplicated between a broker and the database. I'd revisit
-  this at much higher throughput.
-\item \textbf{Frames as rows, not a blob.} This is what makes time-range queries (2.5\,ms with the index),
-  streaming and bounded memory possible. It has a cost, measured later: see change 4.
-\item \textbf{SSE, not WebSockets.} Data flows one way, and resuming after a dropped connection
-  (\texttt{Last-Event-ID}) comes free. The cost: browsers allow about 6 connections per host, which shaped
-  the sweep page (change 2).
-\end{itemize}
-\textbf{Result:} submitting a run went from 0.18--0.28\,s (blocking) to \num{7--18\,ms}; first data reaches a
-client in \num{0.44--0.95\,s} instead of after the run; restarting the API mid-run four times lost
-\num{0 of 100,005} frames. \textbf{Checked, not trusted:} a restarted container reused its dead predecessor's
-worker ID, so it would have looked like the owner of its runs. Worker IDs now carry a random suffix.
+\subsection{1. Runs become background jobs on streamable storage \areas{Backend and Workflows}}
+Originally each run executed inside its HTTP request and was saved as one JSON string in a single SQLite row, so
+only the latest run could be read back and nothing was visible until it finished. Now \texttt{POST /runs}
+validates the scenario, stores a queued run and answers immediately. A separate worker process claims the run,
+computes it and writes its frames in batches of 100 steps, and each batch is committed together with a
+notification that tells listeners new data has arrived. The worker also sends a heartbeat, so a run whose worker
+dies is detected and retried by another worker.
 
-\subsection{2. Interactive playback, many agents, sweeps \domains{Frontend/full-stack \textperiodcentered{} Backend}}
-\textbf{Before:} a hardcoded two-body form (about 200 duplicated lines), with results shown only after the run.
-\textbf{After:} a scenario builder (presets, 1--32 bodies, names checked as you type, server errors shown on
-the field they name) and a playback page where one clock drives the 3D trajectories and the speed and distance
-charts: play/pause, scrub, 0.25--8\texttimes, follow live. Run history lists every run; \emph{compare} plays two
-runs on one clock, matched by time rather than step number, since their step sizes differ; a \emph{sweep} runs
-one scenario 2--20 times with one parameter varied and charts each run's energy drift and closest approach
-against the value, a tool for sensitivity to initial conditions.
-\begin{itemize}
-\item \textbf{Frames live outside React state,} in per-body arrays indexed by step. Writing by step can't
-  duplicate, so replays, retried runs and fetched windows can overlap in any order, and a burst of batches costs
-  one render. The cost is a little custom subscription code.
-\item \textbf{One stream per sweep,} not one per run, to stay under the browser's connection limit without
-  polling.
-\end{itemize}
-\textbf{Result:} \num{1.27\,s} from pressing Run to orbits on screen; \num{57\,fps} with 8 bodies $\times$ 5,000
-steps; scrubbing ahead of the stream costs 2 requests; \num{0} WCAG A/AA violations (axe) on the main pages,
-checked in every page test.
-\textbf{Checked, not trusted:} page tests caught a finished run's clock stopping at $t = 0$ before any data
-arrived, and the page re-fetching frames the replay was already sending.
+I used Postgres as the job queue instead of adding Celery with Redis or another message broker. Workers claim
+runs with \texttt{SELECT \dots{} FOR UPDATE SKIP LOCKED}, which lets any number of them share the queue without
+two of them claiming the same run. The main reason is that the queue and the runs live in the same database, so a
+run is queued, claimed and finished in the same transactions that update it. With a separate broker, a crash
+between the broker and the database could lose a job or run it twice. It also means one fewer service to deploy
+and operate. The trade-off is throughput, since a dedicated broker handles far more messages per second, but this
+project queues runs that take seconds rather than millions of small tasks. I would revisit the choice at a much
+higher job rate.
+
+I stored each step as one row per body instead of one blob per run, after also considering object storage and a
+dedicated time-series database. Rows let the API answer time-range queries from an index, let a client resume a
+stream from any point, and keep a long run out of memory, because the worker writes it out in batches as it
+goes. Postgres was already in the stack for the queue, so this added no new dependency. The cost only showed up
+later, when I traced a run, and I come back to it in change 4.
+
+To push frames to the browser I chose Server-Sent Events over WebSockets and over polling. Data flows in one
+direction, from the server to the browser, so a WebSocket's two-way channel would add complexity without adding
+anything. Server-Sent Events also has resuming built in, because the browser reconnects with the id of the last
+event it received and the server replays everything after it. Restarting the API four times in the middle of a
+run lost none of its 100,005 frames, and the first frames now reach the browser in under a second instead of
+after the whole run. The limitation is that browsers allow only about six of these connections per host, which
+shaped the sweep page in change 2.
+
+\subsection{2. Interactive playback, many bodies and sweeps \areas{Frontend and Backend}}
+The original interface was a hard-coded form for exactly two bodies, with about 200 lines duplicated between
+them, and its plot appeared only after the run had finished. Now a scenario builder supports presets and 1 to 32
+bodies, checks names as you type and shows server errors next to the field they refer to. The playback page plays
+a run while it streams, with one clock driving the 3D trajectories and the speed and distance charts. Run history
+lists every past run, the compare view plays two runs on the same clock, and a sweep runs one scenario up to 20
+times with a single parameter varied. It then charts how each run's energy drift and closest approach change with
+that value, which makes it a simple tool for studying sensitivity to initial conditions. Every page test also runs
+an automated accessibility check, and the main pages have no WCAG A or AA violations.
+
+The main frontend decision was to keep frames outside React state, in typed arrays for each body indexed by step
+number. I considered keeping them in React state or adding a state-management library. Indexing by step makes
+every write idempotent, so a replay after a reconnect, a retried run and a window fetched while scrubbing can
+overlap in any order without creating duplicates. It also means that a burst of incoming batches costs one render
+per screen refresh instead of one per batch, which kept the page at about 57 frames per second with 8 bodies and
+5,000 steps. The cost is a small amount of custom code that tells components when the buffer has changed.
+
+Comparing two runs raised a less obvious question. Runs with different starting conditions take different step
+sizes, so step 100 of one run is not the same moment as step 100 of the other. The compare view therefore lines
+runs up by simulation time rather than by step number, and it plays at the pace of the run with the finer steps.
+
+For sweeps, opening one stream per run would have hit the browser's limit of about six connections per host with
+a 20-run sweep, and polling on a timer was ruled out from the start. I added a single stream per sweep instead,
+which sends the status of every run in the sweep whenever any of them changes.
 
 \begin{figure}[h]
 \centering
 \includegraphics[width=0.62\linewidth]{../files/screenshots/run.png}
-\caption{Live playback: one clock drives the trajectories and the charts while frames stream in.}
+\caption{The playback page. One clock drives the trajectories and the charts while frames stream in.}
 \end{figure}
 
-\subsection{3. A simulation core you can trust, and fast \domains{Modeling \& Sim \textperiodcentered{} Compiler \& Runtime}}
-\textbf{Before:} Earth ignored gravity and drifted off in a straight line, every step was 100 time units, energy
-drifted 8.7\,\%, runtime grew quadratically with run length, and the build spawned one parser process per query.
-\textbf{After:} mutual gravity for 1--32 bodies; a timestep that adapts to the orbit (a fraction of the
-free-fall time); a drift-kick-drift leapfrog integrator; exact snapshot reads instead of a magic
-\texttt{t - 0.001}; bit-identical runs. For speed, the range store binary-searches instead of scanning, the
-physics uses plain floats, and queries are parsed in one batch and compiled to closures once at build.
-\begin{itemize}
-\item \textbf{Fix the design, don't rewrite it.} Textbook Velocity Verlet needs another body's \emph{new}
-  position mid-step, which the engine's one-snapshot-per-step design can't provide; drift-kick-drift needs only
-  the snapshot. The cost: at 32 bodies it is 2\texttimes{} slower than a numpy version, because every body
-  recomputes the same timestep.
-\item \textbf{Batch the parser rather than embed it (PyO3).} Builds got 16--122\texttimes{} faster with no
-  change to the build system.
-\item \textbf{Measure before optimising.} A profile predicted about 55\,\% from compiling queries; the real gain
-  was 25\,\%. I dropped a planned timestep optimisation because it measured 30--40\,\% slower.
-\end{itemize}
-\textbf{Result:} energy error \num{8.7\,\% $\to$ 0.00087\,\%}; a 5,000-step run \num{3.5\,s $\to$ 0.155\,s}
-(22.8\texttimes, now linear); build \num{61--1,074\,ms $\to$ 3.7--8.8\,ms} (2--32 bodies).
-\textbf{Checked, not trusted:} the plan's ``orbit radius within 2\,\%'' criterion was wrong. The default Moon
-starts faster than a circular orbit (0.13 vs 0.1288), so its orbit is a genuine ellipse; the test checks that
-each orbit's closest and farthest points repeat instead.
+\subsection{3. A simulation core you can trust, and fast \areas{Modeling and Simulation, Compiler and Runtime}}
+The original physics had several bugs that compounded each other. Earth's velocity was wired to an identity
+function, so it ignored the Moon's gravity and slid off in a straight line, as Figure 3 shows. Every step was 100
+time units long, energy drifted by 8.7\,\% over 17 orbits, the run time grew quadratically with the number of
+steps, and building a simulation started one parser process for every query. Now every body attracts every other
+body, the step size adapts to the orbit, and energy is conserved to within 0.00087\,\% over the same 17 orbits.
+Runs are also reproducible bit for bit, which is what makes the worker retries in change 1 safe.
+
+The guiding decision was to fix the existing engine rather than rewrite it. Sedaro's design, where each body is a
+set of state managers that read and write through a small query language, is the interesting part of the
+codebase, so I extended it instead of replacing it. That ruled out the textbook velocity Verlet integrator, which
+needs another body's new position in the middle of a step, something the engine's one-snapshot-per-step design
+cannot provide. I used a drift-kick-drift leapfrog integrator instead, which needs only the shared snapshot and
+still conserves energy over long runs. For the step size I chose a fraction of the free-fall time between bodies
+over a rule based on relative speed, because it cannot blow up when two bodies move at the same speed, and every
+body computes the same value, which keeps them all in step with each other.
+
+For speed I fixed the costs in the order that profiling showed them. The range store scanned every record on each
+lookup, so I changed it to a binary search, which turned the quadratic slowdown into a linear one. A first version
+of the N-body physics used numpy, but its overhead on three-element vectors made two-body runs slower, so the
+physics now uses plain floats. Together these made a 5,000-step run about 23 times faster. The cost is that with
+32 bodies the plain-float version is about twice as slow as the numpy one, because every body recomputes the
+same step size. I accepted that because most scenarios have only a handful of bodies.
+
+Query parsing was the remaining startup cost. I considered embedding the Rust parser in Python with PyO3, but that
+would have changed how the project is built and packaged. Instead the parser now accepts a whole batch of queries
+in one process, which made building a simulation between 16 and 122 times faster with no change to the build
+system. This phase also taught me to measure before trusting a prediction. A profile suggested that compiling
+queries into closures would save about 55\,\%, but the measured gain was 25\,\%, and I dropped one planned
+optimisation entirely because it made runs 30 to 40\,\% slower.
 
 \begin{figure}[h]
 \centering
@@ -208,33 +218,37 @@ each orbit's closest and farthest points repeat instead.
 \addlegendentry{Earth}
 \end{axis}
 \end{tikzpicture}
-\caption{Earth and Moon over about 17 orbits ($t = 0$--50,000), each version on its own defaults. Originally Earth
-ignored the Moon and slid off in a straight line, dragging the Moon's orbit with it. Now both orbit their shared
-centre of mass and the Moon's closest and farthest points repeat within 0.1\,\%. (The slow drift of about 5
-units is real: the default start has a small net momentum.)}
+\caption{Earth and Moon over about 17 orbits, each version running its own defaults. Originally Earth ignored
+the Moon and slid off in a straight line, dragging the Moon's orbit with it. Now both bodies orbit their shared
+centre of mass, and the Moon's closest and farthest points repeat within 0.1\,\%. The slow drift of about five
+units is real, because the default start has a small net momentum.}
 \end{figure}
 
-\subsection{4. A production platform \domains{DevOps \textperiodcentered{} Workflows}}
-\textbf{Before:} no CI, almost no tests, 28 known-vulnerable dependencies, a debug server running as root on
-1.7--2\,GB images, and two timing log lines for observability. \textbf{After:} five parallel CI jobs on every
-push (\texttt{make check} runs the same locally) and Dependabot on all five ecosystems; OpenTelemetry tracing in
-Jaeger, where a run is \emph{one trace} across the API and the worker, from the POST to its last frame write;
-multi-stage, non-root images with a read-only filesystem and every Linux capability dropped, while
-\texttt{make dev} keeps hot reload; workers that scale with \texttt{--scale worker=N}.
-\begin{itemize}
-\item \textbf{Observability to decide, not to decorate.} The trace showed a run waiting up to a second for a
-  polling worker; workers now \texttt{LISTEN} for new runs (657\,$\to$\,7\,ms). It also showed that
-  \textbf{85\,\% of a run's time is frame inserts} and only 14\,\% simulating: the cost of change 1's
-  frames-as-rows decision.
-\item \textbf{That cost sets the scaling limit.} A 20-run sweep is 2.0\texttimes{} faster with 4 workers, not
-  4\texttimes: workers spend about half their time waiting on the shared database. The next step is profiling
-  the frame-write path, not adding workers.
-\item \textbf{Compose now, Kubernetes later.} Reviewers can run everything with one command, and the
-  heartbeat already recovers a dead worker. The cost: no API redundancy and no continuous deployment yet.
-\end{itemize}
-\textbf{Result:} \num{0} known vulnerabilities (which took major upgrades); images \num{1.74\,GB $\to$ 315\,MB}
-(API/worker) and \num{2\,GB $\to$ 98\,MB} (web); \num{518} tests, each proven to catch what it claims (see
-\emph{Tools and AI}).
+\subsection{4. A production platform \areas{DevOps and Workflows}}
+The original repository had no CI, almost no tests, 28 dependencies with known vulnerabilities, and a debug
+server running as root in images of 1.7 to 2\,GB. Its only observability was two timing log lines. Now every push
+runs five CI jobs that lint and test the Python, Rust and web code, audit the dependencies and build the Docker
+images, and the same checks run locally with one \texttt{make check}. Dependabot keeps the dependencies current.
+The production images are built in stages, run as a non-root user on a read-only filesystem with every Linux
+capability dropped, and are 315\,MB for the API and workers and 98\,MB for the web app. A separate development
+mode keeps hot reload, so the hardening does not slow down development.
+
+I added OpenTelemetry tracing with Jaeger so that one run appears as one trace across both processes, from the
+\texttt{POST} request through the queue to the last frame the worker writes. There is no message broker to carry
+the trace context, so the run's database row carries it from the API to the worker. The point was to use the
+traces to make decisions. The first trace showed that a new run could wait up to a second for a polling worker,
+so idle workers now listen for a notification instead, and the median wait dropped from 657\,ms to 7\,ms. The
+same trace showed that 85\,\% of a run's time goes into inserting frames and only 14\,\% into simulating, which is
+the cost of the decision in change 1 to store frames as rows.
+
+That cost also sets the scaling limit. Workers scale with \texttt{docker compose --scale}, and a 20-run sweep
+finishes 2.0 times faster with four workers than with one, rather than four times faster, because the workers
+spend about half their time waiting on the shared database, as Figure 4 shows. Adding more workers would not help
+much, so the next step is to profile and speed up the frame-write path.
+
+I chose Docker Compose over Kubernetes for this submission. A reviewer can start the whole stack with one
+command, and the worker heartbeat already recovers the runs of a dead worker. The trade-off is that the API has
+no redundancy and there is no automated deployment yet, which is where the next section starts.
 
 \begin{figure}[h]
 \centering
@@ -250,50 +264,60 @@ multi-stage, non-root images with a read-only filesystem and every Linux capabil
 \addlegendentry{ideal (linear)}
 \end{axis}
 \end{tikzpicture}
-\caption{One 20-run sweep (5,000 steps each). The gap to the ideal line is the shared frame-write path.}
+\caption{Time to finish one 20-run sweep of 5,000 steps per run. The gap to the ideal line is the time workers spend waiting on the shared frame-write path.}
 \end{figure}
 
 \section{What could come next}
-All three were planned in detail and cut for time. They are ordered by measured payoff.
-\begin{itemize}
-\item \textbf{Faster frame writes.} Writing frames is 85\,\% of a run and the reason four workers give only
-  2.0\texttimes. \emph{Pro:} every run gets shorter and more workers actually help. \emph{Con:} the write path
-  carries the streaming guarantees (one transaction per batch, an ownership check, a notification), so a faster
-  path must keep them. A prototype already showed Postgres \texttt{COPY} is only about 20\,\% faster, so the
-  first step is profiling the Python side, not swapping the database call.
-\item \textbf{Kubernetes.} Two API replicas, N workers and Postgres with a volume on a local cluster.
-  \emph{Pro:} losing an API instance no longer takes the UI down, and a killed worker's run is visibly
-  recovered. \emph{Con:} more infrastructure to run and review, and a heavier start than one
-  \texttt{docker compose} command for a reviewer.
-\item \textbf{Continuous deployment.} On merge, publish the images tagged by commit, deploy to staging, run a
-  smoke test, and promote the same image to production; rollback is redeploying the previous tag.
-  \emph{Pro:} every merge is live and tested without manual steps. \emph{Con:} it needs a hosted environment and
-  secrets, so it pays off only once there is somewhere to deploy.
-\end{itemize}
-\textbf{Direction:} from watching one run toward analysing many: larger sweeps on a cluster, with results that
-can be queried and compared like Sedaro's Series Data.
+I planned each of these in detail and cut them for time. I would do them in this order, because the first has
+the largest measured payoff.
+
+Faster frame writes come first. Writing frames takes 85\,\% of a run and is the reason four workers give only a
+twofold speedup, so making it faster would shorten every run and let more workers actually help. The difficulty
+is that the write path carries the streaming guarantees, which are one transaction per batch, a check that the
+worker still owns the run, and a notification, so a faster path has to keep all three. A quick prototype showed
+that the Postgres \texttt{COPY} command is only about 20\,\% faster than the current inserts, which suggests that
+most of the time is spent in Python building rows and JSON. The first step would therefore be to profile that
+code rather than to change the database call.
+
+Kubernetes would come next, with two API replicas, several workers and Postgres with a persistent volume on a
+local cluster. Losing one API instance would no longer take the interface down, and a killed worker's run would
+visibly be finished by another worker. The cost is more infrastructure to run and review, and a heavier setup
+for a reviewer than a single \texttt{docker compose} command.
+
+Continuous deployment would publish the images for every merge, tagged with the commit, deploy them to a staging
+environment, run a smoke test, and then promote the same images to production. Rolling back would mean
+redeploying the previous tag. Every merge would then be live and tested without manual steps, but this only pays
+off once there is a hosted environment to deploy to, which the project does not have yet.
+
+In the longer term, the project could move from watching one run toward analysing many, with larger sweeps
+running on a cluster and results that can be queried and compared the way Sedaro's Series Data can.
 
 \section{How I used Claude Code and the tools}
-I used Claude Code to write the code, tests and docs; the planning, the decisions and the review were mine.
+I used Claude Code to write the code, tests and documentation, while the planning, the decisions and the review
+were mine. The process had five steps.
 \begin{enumerate}
-\item \textbf{Plan.} I read the code, measured its defects, chose the headline feature, and wrote a build guide
-  (\texttt{CLAUDE.md}) that Claude Code read every session: the architecture, the API contract, the settled
-  decisions, a phase plan with a ``done when'' check for each task, and the rules, such as ``every test must be
-  shown to fail when its behaviour breaks'' and ``every number needs the command that produced it''.
-\item \textbf{Build one phase at a time.} Claude Code implemented each phase on its own branch. I first tried
-  four sessions in parallel, but couldn't follow how the pieces fit, so I switched to one at a time.
-\item \textbf{Review.} Each phase ended in a pull request: I read the diff and the summary with its evidence,
-  and merged only when CI was green.
-\item \textbf{Check the claims.} Numbers that didn't add up were re-measured, and a few of Claude Code's
-  figures were corrected that way.
-\item \textbf{Record.} Each merged phase went into \texttt{BUILT\_HISTORY.md} with its decisions and evidence,
-  so the next session started from facts rather than memory.
+\item I read the original code, measured its defects and chose the headline feature. I then wrote a build guide,
+  \texttt{CLAUDE.md}, that Claude Code read at the start of every session. It held the architecture, the API
+  contract, the decisions already made, a plan in which every task had a clear completion check, and rules such
+  as requiring every test to fail when the behaviour it covers is broken and every number to come with the
+  command that produced it.
+\item Claude Code built one phase at a time, each on its own branch. I first tried running four sessions in
+  parallel, but I could not follow how the pieces fit together, so I switched to working through the phases in
+  order.
+\item Each phase ended in a pull request. I read the diff along with Claude Code's summary and evidence, and I
+  merged only when CI passed.
+\item When a number did not add up, it was measured again, and several of Claude Code's figures were corrected
+  this way.
+\item Each merged phase was recorded in \texttt{BUILT\_HISTORY.md} with its decisions and evidence, so that the
+  next session started from facts rather than from memory.
 \end{enumerate}
-\textbf{Tools in the stack.} \emph{Build and check:} uv (Python pinned to 3.12), cargo and npm, with pytest,
-Vitest, ruff, ESLint and clippy behind one \texttt{make check}, which GitHub Actions runs on every push along
-with dependency audits; Dependabot keeps dependencies current. \emph{Run:} Docker Compose starts Postgres, the
-Flask API, the workers and the web app, and \texttt{--scale worker=N} adds workers. \emph{Measure:} py-spy
-flamegraphs for the simulator, OpenTelemetry traces in Jaeger for a run across the API and the worker,
-headless Chrome (puppeteer, Playwright) for in-browser timing and screenshots, and axe for accessibility.
+
+For building and checking the code I used uv with Python pinned to 3.12, cargo for the Rust parser and npm for
+the web app. Tests run in pytest, Vitest and cargo test, and linting in ruff, ESLint and clippy. A single
+\texttt{make check} runs all of them, and GitHub Actions runs the same checks on every push along with the
+dependency audits. Docker Compose runs the whole stack of Postgres, the Flask API, the workers and the web app. To
+measure the system I used py-spy flamegraphs for the simulator, OpenTelemetry traces in Jaeger for a run across
+the API and the worker, headless Chrome through puppeteer and Playwright for in-browser timing and screenshots,
+and axe for accessibility.
 
 \end{document}
