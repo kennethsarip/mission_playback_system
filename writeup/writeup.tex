@@ -29,20 +29,20 @@
 
 {\LARGE\bfseries Sedaro Nano: Live Mission Playback}
 
-I built a simulation platform on top of Sedaro Nano where up to 32 bodies run under real physics as background
-jobs and stream into the browser as they compute, turning a simulation that ran inside a single web request into
-\textbf{live mission playback}. I decided to spend more than the expected 6 hours, about 1 to 2 hours planning and 8 to
+I built a simulation platform on top of Sedaro Nano that runs each simulation as a background job and sends its
+results to the browser as they are computed, instead of running the whole simulation inside a single web request. I decided to spend more than the expected 6 hours, about 1 to 2 hours planning and 8 to
 10 hours building with breaks in between, because I enjoyed building this project and wanted a deliverable I was
 happy with. I set the scope, made the architectural decisions and reviewed every phase of the work. I used \textbf{Claude Code}
 to write the code, tests and documentation, and I checked its claims along the way.
 
-This write-up explains the key changes, why I made them and how I built them with Claude Code.
+This write-up explains the key changes, why I made them, the tools I used and how I built the project with
+Claude Code.
 \texttt{README.md} covers how to run the project, the measured results and what I would do next.
 
 \section{Live Mission Playback}
-Live Mission Playback lets a user simulate up to \textbf{32 bodies under real physics}, watch each run
-\textbf{stream into the browser while it computes}, control time on \textbf{one shared clock}, and then compare
-past runs side by side or across a parameter sweep. I chose one feature that reaches every layer of the stack
+The headline feature lets a user set up a scenario of up to \textbf{32 bodies under real physics}, play it back
+on \textbf{one shared clock} with play, pause, scrubbing and speed while the run is still computing, and then
+\textbf{compare past runs} side by side or across a parameter sweep. I chose one feature that reaches every layer of the stack
 over several unrelated improvements, so that every change below serves the same goal.
 
 \par\vspace{7pt}
@@ -165,6 +165,18 @@ over several unrelated improvements, so that every change below serves the same 
   \textbf{2 times faster} rather than 4, because they share the database writes mentioned above.
 \end{itemize}
 
+\section{Tools}
+\begin{itemize}
+\item \textbf{py-spy}, a profiler for running Python programs, showed which parts of the simulator used the
+  most time, so the speed work went where it mattered instead of where I guessed it would.
+\item \textbf{OpenTelemetry and Jaeger} showed each run as one timeline across the API and the worker, which is
+  how I found the delay before a worker picked up a run and the cost of saving results.
+\item \textbf{GitHub Actions} ran the linting, tests, dependency audits and Docker build on every pull request, so
+  nothing reached the main branch without passing them.
+\item \textbf{Docker Compose} runs the database, the API, the workers and the web app with one command, the same
+  way for me and for a reviewer.
+\end{itemize}
+
 \section{How I built it with Claude Code}
 \begin{itemize}
 \item I spent the planning time reading the code, choosing the feature and writing a build guide,
@@ -186,10 +198,6 @@ over several unrelated improvements, so that every change below serves the same 
   touched different files, such as writing this write-up while another session finished the interface. With more
   credits, I would hand independent work such as pull-request reviews or library research to subagents, while one
   main session kept control of the plan.
-\item Beyond Claude Code, the tools that shaped my decisions were \textbf{py-spy}, a profiler for running Python
-  programs, and \textbf{Jaeger}, which together showed where the time went before I changed anything.
-  \textbf{GitHub Actions} ran every check on each pull request, and \textbf{Docker Compose} runs the whole stack the
-  same way for me and for a reviewer.
 \end{itemize}
 
 \end{document}
