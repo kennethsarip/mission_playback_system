@@ -143,6 +143,14 @@ describe('PlaybackPage', () => {
     expect(plotted('trajectories').map((t) => t.name)).toEqual(['A', 'B', 'A', 'B']);
   });
 
+  it('summarises a long list of bodies in the description, with the full list on hover', async () => {
+    run = makeRun({ agent_ids: ['A', 'B', 'C', 'D', 'E'] });
+    await renderPage();
+    const description = screen.getByText(/iterations · seed/);
+    expect(description).toHaveTextContent('A, B, C +2 more · 99 iterations · seed 0');
+    expect(screen.getByTitle('A, B, C, D, E')).toBeInTheDocument();
+  });
+
   it('has no accessibility violations', async () => {
     await renderPage();
     act(() => stream().emit('frames', { frames: steps(0, 30) }));

@@ -16,7 +16,7 @@ I turned it into **live mission playback**:
 - Browse past runs, compare two on one clock, and sweep a parameter across up to 20 runs.
 
 Underneath: correct, reproducible physics (energy error 8.7 % → 0.00087 %), frames stored as rows and streamed
-over Server-Sent Events, end-to-end tracing, CI on every push, hardened non-root containers, and 540 tests, each
+over Server-Sent Events, end-to-end tracing, CI on every push, hardened non-root containers, and 541 tests, each
 proven to fail when the behaviour it guards breaks.
 
 ## Run it
@@ -178,7 +178,7 @@ the user control time.
 | Time until first data reaches a client | after the whole run | **0.44–0.95 s** over SSE; **1.27 s** from pressing Run to frames on screen |
 | Wait before a worker starts a queued run | up to 1 s (median 657 ms, polling) | **7 ms** median (`LISTEN`/`NOTIFY`) |
 | Container images: API/worker · web | 1.74 GB · 2 GB, all running as root | **315 MB · 98 MB**, non-root, read-only filesystem |
-| Automated tests, each proven to fail when its behavior breaks | 4 pytest + 1 cargo (doctests) | **540** (311 pytest, 15 cargo, 214 vitest) |
+| Automated tests, each proven to fail when its behavior breaks | 4 pytest + 1 cargo (doctests) | **541** (311 pytest, 15 cargo, 215 vitest) |
 | A 20-run sweep (5,000 iterations each), 1 → 2 → 4 workers | one run at a time, inside the request | **17.4 → 11.7 → 8.7 s** (2.0× at 4 workers). Sublinear because every worker writes frames to one Postgres, and workers wait on it about half the time |
 | Known-vulnerable dependencies (`npm audit`, `pip-audit`, `cargo audit`) | 24 npm (2 critical, 14 high) + 3 Python | **0** |
 | Accessibility (axe, WCAG A/AA, contrast included, main pages) | not measured | **0 violations** |

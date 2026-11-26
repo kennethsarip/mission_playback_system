@@ -161,6 +161,8 @@ make obs                                                     # the stack + Jaege
 make profile                                                 # py-spy flamegraphs → files/perf/ (Docker)
 make up                                                      # docker compose up --build (production mode)
 make check-images                                            # every built image declares a non-root USER (CI)
+make demo                                                    # seed one run per preset + a five-value sweep (stack must be up)
+make dist                                                    # the submission zip from git archive (clean tree required)
 scripts/bench_sweep.sh                                       # worker scaling: one 20-run sweep, 1 vs 4 workers (stack must be up)
 ```
 Don't claim a command passes unless you ran it. Mark commands that don't exist yet as *planned*.

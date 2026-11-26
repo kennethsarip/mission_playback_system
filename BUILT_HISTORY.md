@@ -87,7 +87,7 @@ screenshots, a repeatable demo and a clean zip.
 | 2026-11-25 | Automated tests (M9.1) | `make check` | — | 536: 311 pytest, 15 cargo, 210 vitest (6 of them axe checks, one per main page + the shell) |
 | 2026-11-25 | Fresh clone works with one command (M9.3 (`a8af97c`)) | `git clone --branch m9-ship <repo> sedaro-nano-fresh && cd sedaro-nano-fresh && cp .env.example .env && make up`, then press **Run simulation** in a browser (Playwright) | — | healthy in ~40 s (cached layers); its own empty database; the run page streamed to `succeeded`, 501 / 501 steps, 0 console errors |
 | 2026-11-25 | Submission zip (M9.4 (`d4aa3b3`)) | `make dist` | — | 207 files, 1.7 MB; no node_modules / target / __pycache__ / venv / dist / .env (the check blocks each, allows `.env.example`) |
-| 2026-11-25 | Automated tests (M9 (`a8af97c`)) | `make check` | — | 540: 311 pytest, 15 cargo, 214 vitest |
+| 2026-11-25 | Automated tests (M9 (`a8af97c`)) | `make check` | — | 541: 311 pytest, 15 cargo, 215 vitest |
 
 **Re-verify:** `make check`; then `make up && make demo` and open the URLs it prints.
 

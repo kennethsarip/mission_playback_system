@@ -10,7 +10,7 @@ import TrajectoryPlot from 'components/TrajectoryPlot';
 import PageHeader from 'components/ui/PageHeader';
 import Panel from 'components/ui/Panel';
 import StatStrip from 'components/ui/StatStrip';
-import { formatDrift, isHighDrift } from 'history/format';
+import { bodiesLabel, formatDrift, isHighDrift } from 'history/format';
 import { useRunPlayback } from 'hooks/useRunPlayback';
 import { useThrottled } from 'hooks/useThrottled';
 import type { RunBuffer } from 'playback/runBuffer';
@@ -77,7 +77,12 @@ export default function PlaybackPage() {
       <PageHeader
         crumbs={['Runs', run.id.slice(0, 8)]}
         title={`Run ${run.id.slice(0, 8)}`}
-        description={`${run.agent_ids.join(', ')} · ${run.iterations.toLocaleString()} iterations · seed ${run.seed}`}
+        description={
+          // Up to three names (32 would fill three lines); the full list on hover.
+          <span title={run.agent_ids.join(', ')}>
+            {`${bodiesLabel(run.agent_ids)} · ${run.iterations.toLocaleString()} iterations · seed ${run.seed}`}
+          </span>
+        }
         actions={
           live && (
             <Button color="red" variant="soft" onClick={cancel}>
