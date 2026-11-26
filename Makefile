@@ -9,7 +9,7 @@ POSTGRES_PASSWORD ?= sedaro
 
 PY := uv run --quiet --no-project --python 3.12 --with-requirements requirements.txt --with-requirements requirements-dev.txt
 
-.PHONY: check lint test audit build up dev down fmt profile lock obs check-images lint-py lint-rust lint-web test-py test-rust test-web parser db
+.PHONY: check lint test audit build up dev down fmt profile lock obs check-images demo dist lint-py lint-rust lint-web test-py test-rust test-web parser db
 
 check: lint test audit
 
@@ -67,6 +67,21 @@ build:
 # Production-mode stack: static web on nginx, gunicorn, non-root read-only containers.
 up:
 	docker compose up --build
+
+# Seed three runs and a five-value sweep through the API (the stack must be up).
+demo:
+	scripts/demo.sh
+
+# The submission zip: tracked files only (git archive), so node_modules, target, __pycache__, venvs
+# and .env can't get in. The check fails the build if any such path is in the archive anyway.
+DIST := dist/sedaro-nano-$(shell git rev-parse --short HEAD).zip
+dist:
+	@test -z "$$(git status --porcelain)" || { echo "dist: commit or stash your changes first" >&2; exit 1; }
+	@mkdir -p dist
+	git archive --format=zip --prefix=sedaro-nano/ -o $(DIST) HEAD
+	@! unzip -Z1 $(DIST) | grep -E '(^|/)(node_modules|target|__pycache__|\.venv|venv|dist)/|(^|/)\.env$$' \
+	  || { echo "dist: excluded paths found in $(DIST)" >&2; exit 1; }
+	@echo "$(DIST): $$(unzip -Z1 $(DIST) | wc -l | tr -d ' ') files, $$(du -h $(DIST) | cut -f1)"
 
 # Hot reload: the source is mounted into the containers (docker-compose.dev.yml).
 # --renew-anon-volumes: the dev web container keeps node_modules in an anonymous volume, which

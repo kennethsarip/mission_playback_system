@@ -1,10 +1,13 @@
-const NotFound = () => {
-  return (
-    <>
-      <h1>404: Not Found</h1>
-      <p>Did you mistype the URL?</p>
-    </>
-  );
-};
+import { Link } from 'react-router-dom';
+import PageHeader from 'components/ui/PageHeader';
+import { Routes } from 'routes';
 
-export default NotFound;
+/** Unknown URLs (and router errors) land here, inside the app shell when it's available. */
+export default function NotFound() {
+  return (
+    <div style={{ padding: 24 }}>
+      <PageHeader crumbs={['Error']} title="Page not found" description="Did you mistype the URL?" />
+      <Link to={Routes.BUILDER}>Start a new simulation</Link>
+    </div>
+  );
+}

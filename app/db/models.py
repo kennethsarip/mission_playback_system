@@ -103,12 +103,3 @@ class Frame(Base):
     t_start: Mapped[float] = mapped_column(Float)
     t_end: Mapped[float] = mapped_column(Float)
     state: Mapped[dict[str, Any]] = mapped_column(JSONB)
-
-
-class LegacySimulation(Base):
-    """Upstream's one-blob-per-run table, kept only for `/simulation` until M9.2 removes it."""
-
-    __tablename__ = "legacy_simulations"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    data: Mapped[str] = mapped_column(Text)

@@ -48,6 +48,51 @@ PR already says.
 
 # Milestones
 
+## M9 — Ship
+**Merged:** 2026-11-25 · **PR:** [#24](https://github.com/kennethsarip/sedaro-nano/pull/24)
+
+The working product looked like a prototype, still carried upstream's blocking `/simulation` path, and had no
+finished README or packaging. Now it has one design system that passes axe, no legacy code, a README with
+screenshots, a repeatable demo and a clean zip.
+
+### What changed
+- **M9.2 Legacy removed:** `/simulation`, its model and tests, and the API's `GET /` page. Migration 0003 drops
+  `legacy_simulations`, and its downgrade restores the empty table. The only CORS test went through `/simulation`, so
+  CORS moved to live endpoints, with an allowed origin, a rejected origin, the exposed `Location` and a preflight.
+- **M9.1 Restyle and accessibility,** to the developer's choices (asked first): a sidebar shell, IBM Plex
+  (self-hosted), bordered near-black panels, a teal accent and amber for warnings, and one Plotly theme. The run
+  page is a one-screen dashboard. The builder gets a live x–y preview whose geometry and label placement are pure
+  and tested. A run watched live now shows its stats when it ends (one re-read, not a poll). axe-core runs in every
+  page test.
+- **M9.3 Final README:** a TL;DR, how it fits together, 5 screenshots from `make demo` data and the results table.
+  "Tools & AI usage" is left for the author. A fresh clone works with `cp .env.example .env && make up`.
+- **M9.4:** `make demo` seeds the pages, and `make dist` zips `git archive HEAD` and blocks node_modules / target /
+  __pycache__ / venvs / .env. The timed video script is in `CLAUDE.md` §10.
+
+### Found along the way
+- A real-browser axe pass (contrast on) found what jsdom can't: faint grey at 3.3:1, white on teal at 2.6:1, and
+  run links whose accessible name didn't contain their visible text. All fixed: 0 violations.
+- Screenshots caught layout bugs the tests couldn't: a full-width preview square on narrow screens, controls stranded
+  under three charts, and preview names colliding when a planet starts next to its star.
+- Mutation checks caught tests that couldn't fail: a label test that passed on `NaN` coordinates, and an easy
+  scenario where every name fit in its first spot. Both were rewritten to force each rule (4 of 4 caught).
+  Bound checks the 12 % margin made unreachable were removed.
+- The Vite dev server's file watcher served stale modules in this environment. Visual checks ran on
+  `vite build` + `vite preview` instead.
+
+### Evidence
+| Date | Metric | Command | Before | After |
+|---|---|---|---|---|
+| 2026-11-25 | Accessibility, real browser: axe-core 4.14 (WCAG 2.0/2.1 A + AA, best practice, colour contrast included) on the builder, history, run, compare and sweep pages, 1440×900 (M9.1 (on `a42b71c`)) | Playwright (scratch folder, not a project dependency) loads each page from `vite preview` against the compose API and runs `axe.run(document)` | — | first pass: 6 violation types (faint grey #5d6773 at 3.3:1, white on teal at 2.6:1, run links whose name didn't contain their text) → **0** after the fixes |
+| 2026-11-25 | Automated tests (M9.1) | `make check` | — | 536: 311 pytest, 15 cargo, 210 vitest (6 of them axe checks, one per main page + the shell) |
+| 2026-11-25 | Fresh clone works with one command (M9.3 (`a8af97c`)) | `git clone --branch m9-ship <repo> sedaro-nano-fresh && cd sedaro-nano-fresh && cp .env.example .env && make up`, then press **Run simulation** in a browser (Playwright) | — | healthy in ~40 s (cached layers); its own empty database; the run page streamed to `succeeded`, 501 / 501 steps, 0 console errors |
+| 2026-11-25 | Submission zip (M9.4 (`d4aa3b3`)) | `make dist` | — | 207 files, 1.7 MB; no node_modules / target / __pycache__ / venv / dist / .env (the check blocks each, allows `.env.example`) |
+| 2026-11-25 | Automated tests (M9 (`a8af97c`)) | `make check` | — | 541: 311 pytest, 15 cargo, 215 vitest |
+
+**Re-verify:** `make check`; then `make up && make demo` and open the URLs it prints.
+
+---
+
 ## M8 — Scale
 **Merged:** 2026-11-25 · **PR:** [#23](https://github.com/kennethsarip/sedaro-nano/pull/23)
 

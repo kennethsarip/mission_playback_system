@@ -1,4 +1,4 @@
-import { Card, Flex, Text } from '@radix-ui/themes';
+import { Flex, Text } from '@radix-ui/themes';
 import { Link } from 'react-router-dom';
 import StatusBadge from 'components/StatusBadge';
 import type { RunSource } from 'hooks/useRunPlayback';
@@ -11,25 +11,24 @@ type Props = { label: string; lineStyle: string; source: RunSource };
 export default function CompareRunCard({ label, lineStyle, source }: Props) {
   const run = source.loaded?.run;
   return (
-    <Card asChild>
-      <section aria-label={`Run ${label}`}>
+    <section aria-label={`Run ${label}`} className="panel" style={{ padding: '12px 14px' }}>
         <Flex direction="column" gap="1">
           <Flex justify="between" align="center" gap="2">
-            <Text weight="bold">
-              Run {label} <Text color="gray">({lineStyle})</Text>
+            <Text className="label">
+              Run {label} · {lineStyle}
             </Text>
             {source.status && <StatusBadge status={source.status} />}
           </Flex>
           {run ? (
             <>
               <Text size="2">
-                <Link to={runPath(run.id)} aria-label={`Open run ${label}`}>
+                <Link to={runPath(run.id)} aria-label={`Open run ${label}: ${run.id.slice(0, 8)}`} className="mono">
                   {run.id.slice(0, 8)}
                 </Link>{' '}
                 · {bodiesLabel(run.agent_ids)}
               </Text>
-              <Text size="2" color="gray">
-                Energy drift {formatDrift(run.stats)}
+              <Text size="2" style={{ color: 'var(--text-dim)' }}>
+                Energy drift <span className="mono">{formatDrift(run.stats)}</span>
               </Text>
             </>
           ) : (
@@ -41,7 +40,6 @@ export default function CompareRunCard({ label, lineStyle, source }: Props) {
             </Text>
           )}
         </Flex>
-      </section>
-    </Card>
+    </section>
   );
 }

@@ -1,13 +1,258 @@
+/* Design tokens and a few shared classes, after files/design/ (dark, dense, bordered panels, teal accent,
+   amber for warnings, uppercase letter-spaced labels, monospace values). Radix Themes supplies the rest. */
+
+.radix-themes {
+  --default-font-family: 'IBM Plex Sans', system-ui, sans-serif;
+  --code-font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  --heading-font-family: 'IBM Plex Sans', system-ui, sans-serif;
+  --color-background: #090b0e;
+  --panel: #0e1115;
+  --panel-raised: #12161b;
+  --line: #1d232a;
+  --line-strong: #2a323b;
+  --text-dim: #8a95a3;
+  --text-faint: #7d8895; /* ≥ 5:1 on every panel (WCAG AA) */
+  /* Dark text on the teal accent: white on teal-9 is only 2.6:1. */
+  --accent-contrast: #04201c;
+  --teal-contrast: #04201c;
+}
+
 body {
   margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
-    'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
-    sans-serif;
+  background: #090b0e;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
-code {
-  font-family: source-code-pro, Menlo, Monaco, Consolas, 'Courier New',
-    monospace;
+/* Small uppercase letter-spaced label: panel titles, field captions, breadcrumbs. */
+.label {
+  font-family: var(--code-font-family);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+/* Values, IDs, timestamps. */
+.mono {
+  font-family: var(--code-font-family);
+  font-variant-numeric: tabular-nums;
+}
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  min-width: 0;
+}
+
+.panel-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+}
+.skip-link:focus {
+  left: 12px;
+  top: 12px;
+  z-index: 10;
+  padding: 6px 10px;
+  background: var(--panel-raised);
+  border: 1px solid var(--teal-8);
+}
+
+a {
+  color: var(--teal-11);
+}
+
+/* Native controls follow the dark theme. */
+select,
+input[type='checkbox'],
+input[type='radio'],
+input[type='range'] {
+  accent-color: var(--teal-9);
+  color-scheme: dark;
+}
+select {
+  background: var(--panel-raised);
+  color: var(--gray-12);
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  height: 24px;
+  padding: 0 6px;
+  font: inherit;
+  font-size: 13px;
+}
+
+/* App shell: a sidebar beside the page; under 900px it folds into a bar on top. */
+.shell {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  min-height: 100vh;
+}
+/* The column carries the background and border to the bottom of long pages; the sidebar inside
+   stays in view while the page scrolls. */
+.sidebar-col {
+  border-right: 1px solid var(--line);
+  background: #0b0e12;
+}
+.sidebar {
+  padding: 18px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  box-sizing: border-box;
+}
+.wordmark {
+  font-family: var(--default-font-family);
+  font-weight: 600;
+  font-size: 15px;
+  letter-spacing: 0.28em;
+  color: var(--gray-12);
+  text-decoration: none;
+  padding: 0 8px;
+  display: block;
+}
+.nav-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 3px;
+  color: var(--gray-11);
+  text-decoration: none;
+  font-size: 14px;
+  border-left: 2px solid transparent;
+}
+.nav-link:hover {
+  background: var(--panel-raised);
+  color: var(--gray-12);
+}
+.nav-link.active {
+  background: var(--panel-raised);
+  color: var(--gray-12);
+  border-left-color: var(--teal-9);
+}
+.main {
+  padding: 22px 28px 40px;
+  min-width: 0;
+}
+@media (max-width: 900px) {
+  .shell {
+    grid-template-columns: 1fr;
+  }
+  .sidebar {
+    position: static;
+    height: auto;
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 10px 14px;
+  }
+  .sidebar-col {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .sidebar .sidebar-section {
+    display: flex;
+    gap: 4px;
+  }
+  .sidebar .sidebar-heading,
+  .sidebar .sidebar-foot {
+    display: none;
+  }
+  .main {
+    padding: 16px;
+  }
+}
+
+/* Playback dashboard: the trajectory spans two rows beside the two time series; controls dock below. */
+.playback-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  grid-template-rows: auto auto auto;
+  gap: 12px;
+  margin-top: 12px;
+}
+.playback-main {
+  grid-row: span 2;
+}
+.playback-controls {
+  grid-column: 1 / -1;
+}
+@media (max-width: 1100px) {
+  .playback-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .playback-main {
+    grid-row: auto;
+  }
+  /* Stacked: keep the controls above the charts, not three panels down. */
+  .playback-controls {
+    order: -1;
+  }
+}
+
+/* One body in the builder: a thin row, tagged on the left with its playback colour. */
+.agent-row {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--line-strong);
+  border-radius: 3px;
+  background: var(--panel-raised);
+  min-width: 0;
+}
+
+/* Builder: the form beside a sticky live preview. */
+.builder-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 380px);
+  gap: 12px;
+  align-items: start;
+}
+.builder-aside {
+  position: sticky;
+  top: 16px;
+}
+@media (max-width: 1100px) {
+  .builder-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* Stacked: the form first, then the preview (capped, not a full-width square) beside Run. */
+  .builder-aside {
+    position: static;
+  }
+  .builder-aside svg {
+    max-width: 380px;
+    margin: 0 auto;
+  }
+}
+
+/* Tables inside panels: no outer frame of their own, quiet header row. */
+.run-table {
+  --table-row-box-shadow: inset 0 -1px var(--line);
+}
+.run-table th {
+  font-family: var(--code-font-family);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+.run-table tbody tr:hover {
+  background: var(--panel-raised);
 }

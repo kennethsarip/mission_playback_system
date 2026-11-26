@@ -28,12 +28,13 @@ export default function TextInput({
   const errorId = `${id}-error`;
   return (
     <label htmlFor={id} style={{ display: 'flex', flexDirection: 'column', gap: 2, width }}>
-      <Text size="1" color="gray">
+      <Text className="label" style={{ fontSize: 10 }}>
         {label}
       </Text>
       <TextField.Root
         id={id}
         size="1"
+        className="mono"
         value={value}
         inputMode={inputMode}
         aria-label={name}

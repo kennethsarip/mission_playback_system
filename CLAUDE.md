@@ -102,8 +102,8 @@ prototype pollution in lodash; CORS handling flaws in flask-cors.*
 ```
 app/                    Python backend
   app.py                create_app(): Flask factory, CORS, error handlers, blueprints
-  api/                  health.py · runs.py · sweeps.py · legacy.py (/simulation until M9.2) · schemas.py (Pydantic) · errors.py (Problem)
-  db/                   engine/session factory · models.py (runs, frames, sweeps, legacy_simulations)
+  api/                  health.py · runs.py · sweeps.py · stream.py · frames.py · presets.py · schemas.py (Pydantic) · errors.py (Problem)
+  db/                   engine/session factory · models.py (runs, frames, sweeps; legacy_simulations dropped by migration 0003)
   migrations/           Alembic (alembic.ini in app/); DATABASE_URL from env
   worker.py             `python -m worker`: claims queued runs (SKIP LOCKED), heartbeat, reclaim, runs the sim
   simulator.py          Sim runtime (build graph, run state managers, write store)
@@ -124,13 +124,14 @@ app/                    Python backend
 queries/                Rust query parser: LALRPOP grammar → JSON AST on stdout
 web/src/                React app. config.ts holds API_URL from VITE_API_URL · routes.ts · index.tsx (router)
   api/                  types.ts (mirrors §8) · client.ts (the only HTTP code; errors → ApiError/Problem)
-  scenario/draft.ts     builder form model: validation, 422 placement (pure) · sweep.ts: the builder's sweep option (pure)
+  scenario/draft.ts     builder form model: validation, 422 placement (pure) · sweep.ts: the builder's sweep option (pure) · preview.ts: the live preview's geometry (pure)
   playback/             runBuffer.ts (frames by step, outside React) · clock.ts (pure; mergeTimelines puts runs on one clock) · series.ts (thinning, derived values) · thumbnail.ts (SVG x–y paths)
   history/format.ts     run-list display rules: drift formatting + HIGH_DRIFT threshold, body labels (pure)
   hooks/                useScenarioBuilder · useRunStream (SSE) · useBufferVersion · usePlaybackClock · useRunPlayback (useRunSource + useRunCursor per run) · useComparePlayback (two runs, one clock) · useThrottled · useRunHistory (cursor pages) · useSweep (sweep stream + thumbnails)
+  components/ui/        Panel · PageHeader · StatStrip: the design system's building blocks (M9.1, after files/design/)
   pages/                ScenarioBuilderPage (/) · HistoryPage (/runs) · PlaybackPage (/runs/:id) · ComparePage (/compare?a&b) · SweepPage (/sweeps/:id)
-  components/           AgentFields · TextInput · PlaybackControls · TrajectoryPlot (layers: one per run) · TimeSeriesPlot · StatusBadge · CompareRunCard · SweepFields · SweepRunCard · SweepThumbnail · StatPlot
-  test/                 FakeEventSource for hook/page tests
+  components/           AgentFields · TextInput · PlaybackControls · TrajectoryPlot (layers: one per run) · TimeSeriesPlot · StatusBadge · CompareRunCard · SweepFields · SweepRunCard · SweepThumbnail · StatPlot · AppShell (sidebar layout route) · ScenarioPreview · plotTheme.ts (one Plotly look)
+  test/                 FakeEventSource for hook/page tests · axe.ts (expectNoAxeViolations)
 scripts/worktree.sh     Creates a worktree for a parallel step (§12)
 docker-compose.dev.yml  `make dev` override: source mounts, gunicorn --reload, Vite dev server
 scripts/mutate.py       Mutation check: proves a test fails when its behavior breaks (§13)
@@ -160,6 +161,8 @@ make obs                                                     # the stack + Jaege
 make profile                                                 # py-spy flamegraphs → files/perf/ (Docker)
 make up                                                      # docker compose up --build (production mode)
 make check-images                                            # every built image declares a non-root USER (CI)
+make demo                                                    # seed one run per preset + a five-value sweep (stack must be up)
+make dist                                                    # the submission zip from git archive (clean tree required)
 scripts/bench_sweep.sh                                       # worker scaling: one 20-run sweep, 1 vs 4 workers (stack must be up)
 ```
 Don't claim a command passes unless you ran it. Mark commands that don't exist yet as *planned*.
@@ -231,7 +234,6 @@ type Problem = { error: string; detail?: unknown };                             
 | `POST /sweeps` | `{base, param_path e.g. "agents.Body2.velocity.y", values: number[2..20], iterations?, seed?}` | `202 {id, run_ids}` (in `values` order) + `Location` · `422`: `param_path` must be `agents.<id>.mass` or `agents.<id>.position\|velocity.x\|y\|z` of an agent in `base`; `values` distinct; a value giving an invalid scenario → path `values.<i>`. All runs or none are created |
 | `GET /sweeps/{id}` | — | `200 {id, param_path, values, runs: RunSummary[]}`, `runs[i]` used `values[i]` · `404` |
 | `GET /sweeps/{id}/stream` | — | SSE: `event: runs` with `{runs: RunSummary[]}` (same order) on connect and whenever a run's status changes; `event: done` with `{}` once every run is finished; `: keepalive` every 15 s · `404`. One connection for the whole sweep (browsers allow ~6 per host); no `Last-Event-ID`, each `runs` event is the full state |
-| legacy `GET/POST /simulation` | upstream shape | Kept working until M9.2 |
 
 **SSE events:**
 - `event: status` with `{status}`, on connect and on every change.
@@ -275,19 +277,16 @@ then sends `done`. Clients dedupe by `seq`.
 ## 10. Build plan
 
 Completed milestones are moved out of this section into [`BUILT_HISTORY.md`](BUILT_HISTORY.md) when they merge
-(M0–M8 and T1 so far). What remains is below. Each milestone ends with something that works end-to-end, is built on
+(M0–M9 and T1: every milestone). What remains is below. Each milestone ends with something that works end-to-end, is built on
 branch `m<N>-<slug>`, and merges to `main` via a PR with green CI. Status: ☐ todo · ◐ in progress · ✅ done.
 
 | # | Milestone | Working result at the end | Depends on | Status |
 |---|---|---|---|---|
-| M9 | Ship | Polish, a11y, legacy removed, README write-up, video, zip | all | ☐ |
 
-**What can run in parallel:** nothing left: only M9 remains.
+**Nothing left to build.** What remains is the submission: record the video (script below), write the README's "Tools & AI usage", then `make dist`.
 
 The API contract (§8) is frozen as of M7 (which added `stats` to `RunSummary`, sweeps and the sweep stream).
 
-**Cut order if behind:** M9.1's visual restyle (keep its axe accessibility check).
-**Never cut:** M9.2–M9.4: the submission needs the README, the video and the zip.
 
 ---
 
@@ -302,16 +301,20 @@ go-ahead.
 | F2 (was M8.2) | **Kubernetes on kind.** Kustomize manifests: API ×2 behind a Service (ready only when `/healthz` passes), worker ×N, Postgres as a StatefulSet with a volume, Jaeger, config in ConfigMap/Secret. `scripts/kind-up.sh` creates the cluster, loads the images and applies everything | Deleting an API pod doesn't break the UI. Deleting a worker mid-run → another worker finishes the run |
 | F3 | **Continuous deployment.** CI builds and tests every push but publishes nothing. On merge to `main`: build the API/worker and web images once, push them to GHCR tagged with the commit SHA (plus `main`), and deploy that exact tag to a staging environment (the F2 manifests, or a compose host). Run migrations as a one-off job before the new pods take traffic, then smoke-test `/healthz` and one short run. Promote to prod by re-tagging the same digest (no rebuild), behind a manual approval. Rollback = redeploy the previous tag; migrations stay additive (§14), so the old code still runs on the new schema | A merge to `main` is live on staging without manual steps, the smoke test gates it, and rolling back is one command |
 
-### M9 — Ship
-**In plain terms:** finish and package. Make it look good, remove the old code paths, write the final README, record
-the video, and produce the zip.
+### Submission: video script
+Before recording: `make up`, then `make demo`, and open the URLs it prints. Record at
+1440×900. Times are targets, not limits.
 
-| ID | What we'll do, concretely | Done when | Status |
-|---|---|---|---|
-| M9.1 | **Polish + accessibility.** Restyle to the references in `files/design/` (`ref-sedaro-simdevops.png`, `ref-c2-telemetry-dashboard.png`): dark near-black panels with thin borders, uppercase letter-spaced small-caps labels, monospace for values/IDs/timestamps, a teal/green accent with amber for warnings, dense grid of bordered chart panels. Consistent layout and spacing, responsive down to laptop widths, an automated axe accessibility check in the test suite | No axe violations on the main pages | ☐ |
-| M9.2 | **Remove legacy.** Delete `GET/POST /simulation`, its table (new migration), the old UI components and their tests | No references remain. CI green | ☐ |
-| M9.3 | **Final README.** What/why/results/decisions/what next/AI usage, with the evidence numbers and screenshots. Then a fresh-clone test: clone into a temp folder, `cp .env.example .env && make up`, run a scenario | A fresh clone works with one command | ☐ |
-| M9.4 | **Video + zip.** A ~5-minute script (problem → demo → architecture → evidence → trade-offs), recorded. `make dist` builds the zip from `git archive`, which excludes ignored files automatically | Zip has no `node_modules`/`target`/`__pycache__` | ☐ |
+| Time | Show | Say |
+|---|---|---|
+| 0:00–0:30 | The upstream repo's two-body form; then this README's TL;DR | Sedaro Nano ran the whole simulation inside one HTTP request, saved it as one string, showed nothing until it ended, and its physics was wrong. I turned it into live mission playback. |
+| 0:30–1:45 | Builder: pick *Inner solar system*, watch the preview; change a velocity and see the arrow move; **Run simulation** | You build a scenario with a live preview of the starting state. Run queues it and answers in milliseconds; a worker picks it up. |
+| | Run page as it streams: status strip, trajectories drawing, Pause, drag the timeline, 4×, Follow live | Frames stream in over Server-Sent Events as they're computed. One clock drives every chart; scrubbing ahead fetches just that window. |
+| 1:45–2:45 | Builder: tick **Run as a sweep** (Moon `velocity.y`, 5 values) → sweep page fills in → **Compare extremes** | A sweep runs the scenario once per value. The page follows all five runs over one connection, charts energy drift and closest approach against the value, and compare puts the two extremes on one clock, matched by simulation time. |
+| | **Run history**: drift column, a sweep link | Every run is kept, with a quality score: energy drift. |
+| 2:45–3:45 | README "How it fits together"; `make obs` → Jaeger, one run's trace | Postgres is both the store and the job queue: workers claim with SKIP LOCKED and wake on NOTIFY. One trace follows a run from the click, through the queue, to the last frame batch, and it showed that 85 % of a run's time is writing frames. |
+| 3:45–4:30 | README Results table | The evidence: energy error 8.7 % → 0.00087 %, 5,000 steps 3.5 s → 0.155 s, first data in under a second, queue wait 657 → 7 ms, images 1.7 GB → 315 MB non-root, 536 tests each proven to fail when what it guards breaks, 0 known vulnerabilities, 0 accessibility violations. Four workers run a 20-run sweep 2× faster; the shared database write path caps it. |
+| 4:30–5:00 | README "What I'd do with more time" | Trade-offs: Flask kept, SSE over WebSockets, Postgres instead of a broker. Next: faster frame writes (the measured bottleneck), continuous deployment, Kubernetes. |
 
 ## 11. Evidence log
 Every number claimed in the README must appear here (or in `BUILT_HISTORY.md` for merged milestones) with its command.

@@ -6,11 +6,12 @@ import { API_URL } from 'config';
 import type { Frame, RunStatus, RunSummary, Sweep } from 'api/types';
 import { FakeEventSource } from 'test/fakeEventSource';
 import SweepPage from './SweepPage';
+import { expectNoAxeViolations } from 'test/axe';
 
 type Trace = { x: number[]; y: number[] };
 vi.mock('react-plotly.js', () => ({
-  default: (props: { data: Trace[]; layout: { title: { text: string } } }) => (
-    <pre data-testid={`plot-${props.layout.title.text}`}>{JSON.stringify(props.data)}</pre>
+  default: (props: { data: Trace[]; divId: string }) => (
+    <pre data-testid={`plot-${props.divId}`}>{JSON.stringify(props.data)}</pre>
   ),
 }));
 
@@ -115,6 +116,12 @@ describe('SweepPage', () => {
     expect(screen.getByText('1 of 3 runs finished')).toBeInTheDocument();
   });
 
+  it('has no accessibility violations', async () => {
+    renderPage();
+    await within(await waitFor(() => card(0.1))).findByRole('img');
+    await expectNoAxeViolations(document.body);
+  });
+
   it('draws a thumbnail of each finished run from a thinned frames page', async () => {
     renderPage();
     const img = await within(await waitFor(() => card(0.1))).findByRole('img', { name: 'Trajectories at velocity.y = 0.1' });
@@ -143,9 +150,9 @@ describe('SweepPage', () => {
     renderPage();
     await streamOpened();
     runsEvent([summary(0, 'succeeded', 1e-6), summary(1, 'running'), summary(2, 'succeeded', 4e-5)]);
-    await waitFor(() => expect(plotted('Energy drift')[0].x).toEqual([0.1, 0.14]));
-    expect(plotted('Energy drift')[0].y).toEqual([1e-6, 4e-5]);
-    expect(plotted('Closest approach')[0]).toMatchObject({ x: [0.1, 0.14], y: [10, 30] });
+    await waitFor(() => expect(plotted('energy-drift')[0].x).toEqual([0.1, 0.14]));
+    expect(plotted('energy-drift')[0].y).toEqual([1e-6, 4e-5]);
+    expect(plotted('closest-approach')[0]).toMatchObject({ x: [0.1, 0.14], y: [10, 30] });
   });
 
   it('compares the two extreme values', async () => {

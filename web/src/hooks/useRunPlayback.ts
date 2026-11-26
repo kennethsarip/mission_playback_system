@@ -70,6 +70,21 @@ export function useRunSource(runId: string) {
   const status: RunStatus | null = stream.status ?? loaded?.run.status ?? null;
   const finished = status !== null && FINISHED.has(status);
 
+  // A run watched live gets its stats (and final progress) only when it ends: re-read it once
+  // when the stream says it has finished, not on a timer.
+  const loadedStatus = loaded?.run.status;
+  useEffect(() => {
+    if (!finished || loadedStatus === undefined || FINISHED.has(loadedStatus)) return;
+    let live = true;
+    api
+      .getRun(runId)
+      .then((run) => live && setLoaded((l) => (l ? { ...l, run } : l)))
+      .catch((err: unknown) => live && setFetchError(`run: ${(err as Error).message}`));
+    return () => {
+      live = false;
+    };
+  }, [finished, loadedStatus, runId]);
+
   const timeline: Timeline = useMemo(() => {
     void version; // the buffer is mutable: recompute whenever it reports new frames
     // Nothing to play yet: the cursor waits at 0 (even for a finished run, whose frames are coming).

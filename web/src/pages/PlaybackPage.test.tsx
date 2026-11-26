@@ -6,11 +6,12 @@ import { API_URL } from 'config';
 import type { Frame, Run } from 'api/types';
 import { FakeEventSource } from 'test/fakeEventSource';
 import PlaybackPage from './PlaybackPage';
+import { expectNoAxeViolations } from 'test/axe';
 
 // Plotly needs WebGL, which jsdom lacks: record what each chart is given instead.
 vi.mock('react-plotly.js', () => ({
-  default: (props: { data: { name: string; x: number[] }[]; layout: { title: { text: string } } }) => (
-    <pre data-testid={`plot-${props.layout.title.text}`}>{JSON.stringify(props.data)}</pre>
+  default: (props: { data: { name: string; x: number[] }[]; divId: string }) => (
+    <pre data-testid={`plot-${props.divId}`}>{JSON.stringify(props.data)}</pre>
   ),
 }));
 
@@ -128,12 +129,6 @@ describe('PlaybackPage', () => {
   const frameUrls = () =>
     fetchMock.mock.calls.map(([url]) => new URL(url as string)).filter((u) => u.pathname.endsWith('/frames'));
 
-  it('links to the run history', async () => {
-    await renderPage();
-    fireEvent.click(screen.getByRole('link', { name: 'History' }));
-    expect(await screen.findByText('history')).toBeInTheDocument();
-  });
-
   it('shows the run and streams its frames into the charts', async () => {
     await renderPage();
     expect(stream().url).toBe(`${API_URL}/runs/run-1/stream`);
@@ -143,9 +138,23 @@ describe('PlaybackPage', () => {
       stream().emit('frames', { frames: steps(0, 30) });
     });
     animate(0); // the buffer's change lands on the next animation frame
-    expect(screen.getByText(/30 of 100 steps received/)).toBeInTheDocument();
-    await waitFor(() => expect(plotted('Trajectories').length).toBe(4)); // a path + a dot per agent
-    expect(plotted('Trajectories').map((t) => t.name)).toEqual(['A', 'B', 'A', 'B']);
+    expect(screen.getByText('30 / 100')).toBeInTheDocument();
+    await waitFor(() => expect(plotted('trajectories').length).toBe(4)); // a path + a dot per agent
+    expect(plotted('trajectories').map((t) => t.name)).toEqual(['A', 'B', 'A', 'B']);
+  });
+
+  it('summarises a long list of bodies in the description, with the full list on hover', async () => {
+    run = makeRun({ agent_ids: ['A', 'B', 'C', 'D', 'E'] });
+    await renderPage();
+    const description = screen.getByText(/iterations · seed/);
+    expect(description).toHaveTextContent('A, B, C +2 more · 99 iterations · seed 0');
+    expect(screen.getByTitle('A, B, C, D, E')).toBeInTheDocument();
+  });
+
+  it('has no accessibility violations', async () => {
+    await renderPage();
+    act(() => stream().emit('frames', { frames: steps(0, 30) }));
+    await expectNoAxeViolations(document.body);
   });
 
   it('plays the shared clock forward and every chart follows it', async () => {
@@ -154,8 +163,8 @@ describe('PlaybackPage', () => {
     animate(1000); // the clock's first frame only records the time
     animate(1500); // 0.5 s at 1×: 120 steps/s × 0.01 per step → t = 0.6, step 60
     expect(screen.getByLabelText('Playback time')).toHaveAttribute('aria-valuetext', 't = 0.6000 of 0.9900');
-    await waitFor(() => expect(plotted('Speed')[0].x.at(-1)).toBeCloseTo(0.6));
-    expect(plotted('Trajectories')[0].x.length).toBe(61);
+    await waitFor(() => expect(plotted('speed')[0].x.at(-1)).toBeCloseTo(0.6));
+    expect(plotted('trajectories')[0].x.length).toBe(61);
   });
 
   it('pauses, scrubs and changes speed', async () => {
@@ -166,8 +175,8 @@ describe('PlaybackPage', () => {
     fireEvent.change(screen.getByLabelText('Playback time'), { target: { value: '0.25' } });
     animate(5000);
     expect(screen.getByLabelText('Playback time')).toHaveAttribute('aria-valuetext', 't = 0.2500 of 0.9900');
-    await waitFor(() => expect(plotted('Trajectories')[0].x.length).toBe(26));
-    fireEvent.change(screen.getByLabelText('Speed'), { target: { value: '4' } });
+    await waitFor(() => expect(plotted('trajectories')[0].x.length).toBe(26));
+    fireEvent.change(screen.getByLabelText('Playback speed'), { target: { value: '4' } });
     fireEvent.click(screen.getByRole('button', { name: 'Play' }));
     animate(6000);
     animate(6100); // 0.1 s at 4×: 0.48 later
@@ -196,6 +205,22 @@ describe('PlaybackPage', () => {
     expect(screen.getByRole('checkbox', { name: 'Follow live' })).toBeDisabled();
   });
 
+  it("shows a live run's stats once it finishes, read once from the API", async () => {
+    await renderPage();
+    const strip = () => screen.getByText('Energy drift').closest('div');
+    expect(strip()).toHaveTextContent('—');
+    const runFetches = () => fetchMock.mock.calls.filter(([url]) => new URL(url as string).pathname === '/runs/run-1');
+    expect(runFetches()).toHaveLength(1);
+    run = makeRun({
+      status: 'succeeded',
+      stats: { energy_drift_rel: 2.5e-6, closest_approach: { agents: ['A', 'B'], distance: 1.25, t: 0.5 } },
+    });
+    act(() => stream().emit('done', { status: 'succeeded' }));
+    await waitFor(() => expect(strip()).toHaveTextContent('2.5e-6'));
+    expect(screen.getByText('Closest approach').closest('div')).toHaveTextContent('1.25 at t 0.5000');
+    expect(runFetches()).toHaveLength(2); // one re-read when it finished, not a poll
+  });
+
   it('shows why a run failed', async () => {
     await renderPage();
     act(() => stream().emit('error', { status: 'failed', error: 'RuntimeError: boom' }));
@@ -206,9 +231,9 @@ describe('PlaybackPage', () => {
   it('says when it is reconnecting', async () => {
     await renderPage();
     act(() => stream().open());
-    expect(screen.queryByText(/reconnecting/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Reconnecting/)).not.toBeInTheDocument();
     act(() => stream().fail());
-    expect(screen.getByText(/reconnecting…/)).toBeInTheDocument();
+    expect(screen.getByText(/Reconnecting to the live stream…/)).toBeInTheDocument();
   });
 
   it('cancels a live run', async () => {
@@ -265,7 +290,7 @@ describe('PlaybackPage', () => {
     expect(window.searchParams.get('from_t')).toBe('50'); // from step 5000, shown at t = 50.03
     expect(window.searchParams.get('limit')).toBe(String(500 * AGENTS.length));
     animate(10);
-    await waitFor(() => expect(plotted('Trajectories')[2].x).toEqual([5003])); // A's dot, exact
+    await waitFor(() => expect(plotted('trajectories')[2].x).toEqual([5003])); // A's dot, exact
   });
 
   it('leaves the steps right after the stream’s position to the stream', async () => {
