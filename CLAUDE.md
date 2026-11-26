@@ -136,6 +136,7 @@ docker-compose.dev.yml  `make dev` override: source mounts, gunicorn --reload, V
 scripts/mutate.py       Mutation check: proves a test fails when its behavior breaks (§13)
 scripts/profile.sh      `make profile`: py-spy flamegraph of a sim workload in Docker (any git ref) → files/perf/
 scripts/perf_shares.py  Per-function sample shares from a profile's `.folded` stacks
+scripts/bench_sweep.sh  M8.1: times one sweep with 1 vs N compose workers (median of REPEAT) on the running stack
 Makefile                lint / test / audit / check / fmt / up (§6)
 .github/                ci.yml (Rust, Python, web, audit, Docker jobs) · dependabot.yml
 BUILT_HISTORY.md        Merged milestones + dependency updates: decisions, findings, evidence (template inside)
@@ -159,6 +160,7 @@ make obs                                                     # the stack + Jaege
 make profile                                                 # py-spy flamegraphs → files/perf/ (Docker)
 make up                                                      # docker compose up --build (production mode)
 make check-images                                            # every built image declares a non-root USER (CI)
+scripts/bench_sweep.sh                                       # worker scaling: one 20-run sweep, 1 vs 4 workers (stack must be up)
 ```
 Don't claim a command passes unless you ran it. Mark commands that don't exist yet as *planned*.
 
@@ -273,33 +275,21 @@ then sends `done`. Clients dedupe by `seq`.
 ## 10. Build plan
 
 Completed milestones are moved out of this section into [`BUILT_HISTORY.md`](BUILT_HISTORY.md) when they merge
-(M0–M7 and T1 so far). What remains is below. Each milestone ends with something that works end-to-end, is built on
+(M0–M8 and T1 so far). What remains is below. Each milestone ends with something that works end-to-end, is built on
 branch `m<N>-<slug>`, and merges to `main` via a PR with green CI. Status: ☐ todo · ◐ in progress · ✅ done.
 
 | # | Milestone | Working result at the end | Depends on | Status |
 |---|---|---|---|---|
-| M8 | Scale | Multiple workers benchmarked: one sweep, 1 worker vs 4 *(first to cut)* | M6, M7 | ☐ |
 | M9 | Ship | Polish, a11y, legacy removed, README write-up, video, zip | all | ☐ |
 
-**What can run in parallel:** nothing left. M8 and M9 both touch the README and M9 polishes M8's output, so they
-run in order.
+**What can run in parallel:** nothing left: only M9 remains.
 
 The API contract (§8) is frozen as of M7 (which added `stats` to `RunSummary`, sweeps and the sweep stream).
 
-**Cut order if behind:** M8.1 benchmark (all of M8).
-**Never cut:** nothing left: M3–M7 are done.
+**Cut order if behind:** M9.1's visual restyle (keep its axe accessibility check).
+**Never cut:** M9.2–M9.4: the submission needs the README, the video and the zip.
 
 ---
-
-### M8 — Scale *(first to cut)*
-**In plain terms:** shows the worker design really scales: the same 20-run sweep with 1 worker vs 4.
-**Files:** `scripts/bench_sweep.sh`.
-
-| ID | What we'll do, concretely | Done when | Status |
-|---|---|---|---|
-| M8.1 | **Worker scaling benchmark.** `scripts/bench_sweep.sh` submits a 20-run sweep and times it until all finish, with `docker compose up --scale worker=1` vs `=4`. Workers are separate processes, so Python's GIL doesn't limit them | §11 row with both times | ☐ |
-
-**You verify:** `scripts/bench_sweep.sh`, and compare the two times it prints.
 
 ### Future work (not in this project)
 Decided 2026-11-25: out of scope for this take-home's time budget. Kept with their plans and evidence, so they can
@@ -310,6 +300,7 @@ go-ahead.
 |---|---|---|
 | F1 (was M8.0) | **Faster frame writes.** M6.2's trace: a 5,000-step run spends 85% of `run.execute` in `db.frames.insert` (723 of 851 ms) and 14% simulating. A prototype ruled out commit latency (`synchronous_commit = off`: no gain) and found `COPY` only ~20% faster, so the time is mostly Python-side (building rows, JSON). Profile the insert path with py-spy first, then fix what it shows. Same transaction, ownership check and NOTIFY per batch | Profile before/after in `files/perf/`; `db.frames.insert` share of a 5,000-step run before/after in §11 |
 | F2 (was M8.2) | **Kubernetes on kind.** Kustomize manifests: API ×2 behind a Service (ready only when `/healthz` passes), worker ×N, Postgres as a StatefulSet with a volume, Jaeger, config in ConfigMap/Secret. `scripts/kind-up.sh` creates the cluster, loads the images and applies everything | Deleting an API pod doesn't break the UI. Deleting a worker mid-run → another worker finishes the run |
+| F3 | **Continuous deployment.** CI builds and tests every push but publishes nothing. On merge to `main`: build the API/worker and web images once, push them to GHCR tagged with the commit SHA (plus `main`), and deploy that exact tag to a staging environment (the F2 manifests, or a compose host). Run migrations as a one-off job before the new pods take traffic, then smoke-test `/healthz` and one short run. Promote to prod by re-tagging the same digest (no rebuild), behind a manual approval. Rollback = redeploy the previous tag; migrations stay additive (§14), so the old code still runs on the new schema | A merge to `main` is live on staging without manual steps, the smoke test gates it, and rolling back is one command |
 
 ### M9 — Ship
 **In plain terms:** finish and package. Make it look good, remove the old code paths, write the final README, record

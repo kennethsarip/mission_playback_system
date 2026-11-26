@@ -29,7 +29,7 @@ computed. Pause, drag the timeline, change speed, or tick **Follow live**. The A
 `POST /runs`, then `curl -N localhost:8000/runs/<id>/stream`. Add workers with `docker compose up --scale worker=3`.
 **Tracing:** `make obs` runs the same stack plus Jaeger, with tracing on. Open http://localhost:16686 and pick
 `sedaro-nano-worker`: each run is one trace, from the `POST` through the queue and every frame batch.
-⏳ Worker scaling benchmark.
+**Scaling:** `scripts/bench_sweep.sh` times one 20-run sweep with 1 worker vs 4 on the running stack.
 
 ## What changed and why
 Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HISTORY.md) has the detail of every completed milestone, and [`CLAUDE.md`](CLAUDE.md) §10 has the remaining plan.
@@ -146,12 +146,17 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
 | Time until first data reaches a client | after the whole run | **0.44–0.95 s** over SSE; **1.27 s** from pressing Run to frames on screen |
 | Wait before a worker starts a queued run | up to 1 s (median 657 ms, polling) | **7 ms** median (`LISTEN`/`NOTIFY`) |
 | Container images: API/worker · web | 1.74 GB · 2 GB, all running as root | **315 MB · 98 MB**, non-root, read-only filesystem |
-| Automated tests, each proven to fail when its behavior breaks | 4 pytest + 1 cargo (doctests) | **377** (250 pytest, 14 cargo, 113 vitest) |
+| Automated tests, each proven to fail when its behavior breaks | 4 pytest + 1 cargo (doctests) | **518** (311 pytest, 15 cargo, 192 vitest) |
+| A 20-run sweep (5,000 iterations each), 1 → 2 → 4 workers | one run at a time, inside the request | **17.4 → 11.7 → 8.7 s** (2.0× at 4 workers). Sublinear because every worker writes frames to one Postgres, and workers wait on it about half the time |
 | Known-vulnerable dependencies (`npm audit`, `pip-audit`, `cargo audit`) | 24 npm (2 critical, 14 high) + 3 Python | **0** |
 
 Every number links back to a command in [`BUILT_HISTORY.md`](BUILT_HISTORY.md) (completed milestones) or [`CLAUDE.md`](CLAUDE.md) §11 (original-code baseline).
 
 ## What I'd do with more time ⏳
+- **Continuous deployment.** CI tests and builds every push, but publishes nothing. Next: on merge to `main`, push the
+  images to GHCR tagged with the commit and deploy that exact tag to staging. Run migrations first, then
+  smoke-test it. Promote the same image digest to prod behind an approval, and roll back by redeploying the
+  previous tag. Migrations are additive only, so old code runs on the new schema.
 - **Faster frame writes.** Writing frames is now most of a run's time: 85 % of a 5,000-step run goes to inserting
   them (723 of 851 ms), against 14 % simulating. A quick prototype ruled out commit latency and found Postgres `COPY`
   only ~20 % faster, so the cost is mostly Python-side (building rows, JSON). Next step: profile the insert path,
