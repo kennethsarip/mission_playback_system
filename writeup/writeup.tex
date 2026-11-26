@@ -16,11 +16,11 @@
 
 \newcommand{\areas}[1]{{\normalfont\small\color{muted}(#1)}}
 
-\setlist{itemsep=1pt,topsep=1pt,leftmargin=1.3em}
+\setlist{itemsep=2pt,parsep=0pt,topsep=0pt,partopsep=0pt,leftmargin=1.3em}
 \titleformat{\section}{\large\bfseries\color{accent}}{}{0pt}{}
 \titleformat{\subsection}{\normalsize\bfseries}{}{0pt}{}
-\titlespacing*{\section}{0pt}{10pt}{3pt}
-\titlespacing*{\subsection}{0pt}{7pt}{2pt}
+\titlespacing*{\section}{0pt}{8pt}{2pt}
+\titlespacing*{\subsection}{0pt}{6pt}{2pt}
 \setlength{\parindent}{0pt}
 \setlength{\parskip}{4pt}
 \captionsetup{font=small,labelfont=bf,skip=3pt}
@@ -29,9 +29,9 @@
 
 {\LARGE\bfseries Sedaro Nano: Live Mission Playback}
 
-For this SWE internship take-home, I turned Sedaro Nano from a simulation that ran inside a single web request
-into a \textbf{live mission playback} platform, where simulations of up to 32 bodies run as background jobs and
-stream into the browser as they compute. I decided to spend more than the expected 6 hours, about 1 to 2 hours planning and 8 to
+I built a simulation platform on top of Sedaro Nano where up to 32 bodies run under real physics as background
+jobs and stream into the browser as they compute, turning a simulation that ran inside a single web request into
+\textbf{live mission playback}. I decided to spend more than the expected 6 hours, about 1 to 2 hours planning and 8 to
 10 hours building with breaks in between, because I enjoyed building this project and wanted a deliverable I was
 happy with. I set the scope, made the architectural decisions and reviewed every phase of the work. I used \textbf{Claude Code}
 to write the code, tests and documentation, and I checked its claims along the way.
@@ -45,8 +45,8 @@ Live Mission Playback lets a user simulate up to \textbf{32 bodies under real ph
 past runs side by side or across a parameter sweep. I chose one feature that reaches every layer of the stack
 over several unrelated improvements, so that every change below serves the same goal.
 
-\begin{center}
-
+\par\vspace{7pt}
+{\centering
 \begin{tikzpicture}[
   box/.style={draw, rounded corners=2pt, align=center, font=\small, minimum height=0.9cm, text width=#1},
   box/.default=4.2cm,
@@ -77,8 +77,8 @@ over several unrelated improvements, so that every change below serves the same 
   \draw[arr] ([xshift=-14mm]ap.south) -- node[lbl, left] {claim a run} ([xshift=-14mm]aw.north);
   \draw[arr] ([xshift=14mm]aw.north) -- node[lbl, right] {results in batches} ([xshift=14mm]ap.south);
 \end{tikzpicture}
-\end{center}
-
+\par}
+\vspace{-6pt}
 \section{The key changes and why}
 
 \subsection{Runs and storage \areas{Backend and Workflows}}
@@ -178,11 +178,18 @@ over several unrelated improvements, so that every change below serves the same 
 \item Two rules kept the work honest. Every test had to be \textbf{shown to fail} when the behaviour it covers
   breaks, and every number needed the \textbf{command that produced it}. Re-measuring caught several of Claude
   Code's figures that did not hold up.
-\item I first ran four sessions in parallel, but could not follow how the pieces fit, so I switched to
-  \textbf{one phase at a time}.
-\item I had limited \textbf{Claude Pro} credits, so I worked in a single session \textbf{without subagents}, helper
-  sessions that Claude Code can start for a side task. With more credits, I would use subagents for independent
-  work, such as reviewing a pull request or researching a library, while one main session kept control of the plan.
+\item I first ran four sessions in parallel, one per area of the stack, but could not follow how the pieces fit,
+  so I switched to \textbf{one phase at a time}.
+\item I had limited \textbf{Claude Pro} credits, so I did not use \textbf{subagents}, helper sessions that Claude
+  Code can start for a side task. I still ran Claude Code in \textbf{more than one terminal at a time}, each in its
+  own \textbf{git worktree}, a separate copy of the repository on its own branch, whenever two pieces of work
+  touched different files, such as writing this write-up while another session finished the interface. With more
+  credits, I would hand independent work such as pull-request reviews or library research to subagents, while one
+  main session kept control of the plan.
+\item Beyond Claude Code, the tools that shaped my decisions were \textbf{py-spy}, a profiler for running Python
+  programs, and \textbf{Jaeger}, which together showed where the time went before I changed anything.
+  \textbf{GitHub Actions} ran every check on each pull request, and \textbf{Docker Compose} runs the whole stack the
+  same way for me and for a reviewer.
 \end{itemize}
 
 \end{document}
