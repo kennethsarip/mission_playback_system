@@ -22,18 +22,18 @@
 \titlespacing*{\section}{0pt}{10pt}{3pt}
 \titlespacing*{\subsection}{0pt}{7pt}{2pt}
 \setlength{\parindent}{0pt}
-\setlength{\parskip}{5pt}
+\setlength{\parskip}{4pt}
 \captionsetup{font=small,labelfont=bf,skip=3pt}
 
 \begin{document}
 
-{\LARGE\bfseries Sedaro Nano: Live Mission Playback}\\[2pt]
-{\color{muted}Take-home write-up by Kenneth Sarip for the SWE internship}
+{\LARGE\bfseries Sedaro Nano: Live Mission Playback}
 
-This is my take-home submission of \textbf{Sedaro Nano: Live Mission Playback} for the SWE internship
-position. I spent more than the expected 6 hours on this project, about 1 to 2 hours planning and 8 to 10 hours
-building with breaks in between, because I enjoyed building it and wanted a deliverable I was happy with. I set
-the scope, made the architectural decisions and reviewed every phase of the work. I used \textbf{Claude Code}
+For this SWE internship take-home, I turned Sedaro Nano from a simulation that ran inside a single web request
+into a \textbf{live mission playback} platform, where simulations run as background jobs and stream into the
+browser as they compute. I decided to spend more than the expected 6 hours, about 1 to 2 hours planning and 8 to
+10 hours building with breaks in between, because I enjoyed building this project and wanted a deliverable I was
+happy with. I set the scope, made the architectural decisions and reviewed every phase of the work. I used \textbf{Claude Code}
 to write the code, tests and documentation, and I checked its claims along the way.
 
 This write-up covers the most important changes and why I made them. The README has the full results, the setup
@@ -45,8 +45,8 @@ Live Mission Playback lets a user simulate up to \textbf{32 bodies under real ph
 past runs side by side or across a parameter sweep. I chose one feature that reaches every layer of the stack
 over several unrelated improvements, so that every change below serves the same goal.
 
-\begin{figure}[h]
-\centering
+\begin{center}
+
 \begin{tikzpicture}[
   box/.style={draw, rounded corners=2pt, align=center, font=\small, minimum height=0.9cm, text width=#1},
   box/.default=4.2cm,
@@ -58,8 +58,8 @@ over several unrelated improvements, so that every change below serves the same 
   \node[box, below=0.2cm of bt] (bb) {Browser};
   \node[box, below=0.72cm of bb, fill=red!6] (bf) {Flask: runs the \emph{whole}\\simulation inside the request};
   \node[box, below=0.72cm of bf, fill=red!6] (bs) {SQLite: one JSON string,\\latest run only};
-  \draw[arr] ([xshift=-6mm]bb.south) -- node[lbl, left] {waits until\\the run is done} ([xshift=-6mm]bf.north);
-  \draw[arr] ([xshift=6mm]bf.north) -- node[lbl, right] {all results\\at the end} ([xshift=6mm]bb.south);
+  \draw[arr] ([xshift=-6mm]bb.south) -- node[lbl, left] {waits for the whole run} ([xshift=-6mm]bf.north);
+  \draw[arr] ([xshift=6mm]bf.north) -- node[lbl, right] {results at the end} ([xshift=6mm]bb.south);
   \draw[arr] (bf) -- (bs);
   % After
   \node[font=\small\bfseries, right=6.2cm of bt] (at) {After};
@@ -75,69 +75,76 @@ over several unrelated improvements, so that every change below serves the same 
   \draw[arr] ([xshift=-14mm]aa.south) -- node[lbl, left] {queue it} ([xshift=-14mm]ap.north);
   \draw[arr] ([xshift=14mm]ap.north) -- node[lbl, right] {new results} ([xshift=14mm]aa.south);
   \draw[arr] ([xshift=-14mm]ap.south) -- node[lbl, left] {claim a run} ([xshift=-14mm]aw.north);
-  \draw[arr] ([xshift=14mm]aw.north) -- node[lbl, right] {results in\\batches} ([xshift=14mm]ap.south);
+  \draw[arr] ([xshift=14mm]aw.north) -- node[lbl, right] {results in batches} ([xshift=14mm]ap.south);
 \end{tikzpicture}
-\caption{The design before and after. Runs leave the request, results are saved while the run computes,
-and the browser receives them live.}
-\end{figure}
+\end{center}
 
 \section{The key changes and why}
 
 \subsection{Runs and storage \areas{Backend and Workflows}}
 \begin{itemize}
-\item Simulations moved \textbf{from inside the HTTP request to background workers}, so a long run no longer
-  blocks the API, the user gets an answer at once, and more workers can run more simulations at the same time.
-\item Storage moved \textbf{from one JSON string in SQLite to Postgres, with one row per body per step}. I chose
-  rows over a single blob because rows can be read while a run is still being written, which is what makes
-  live streaming, replay and time-range queries possible. The trade-off appeared later: writing those rows is
-  now \textbf{85\,\% of a run's time}, and it is the first thing I would optimise next.
-\item \textbf{Postgres also serves as the job queue}, instead of adding \textbf{Celery with Redis}. Keeping the
-  queue and the run data in one database means a job cannot be lost or run twice between two systems, and it
-  leaves one less service to operate. A dedicated broker would only pay off at a much higher job rate.
-\item Results reach the browser over \textbf{Server-Sent Events} instead of \textbf{WebSockets} or polling.
-  Data only flows from the server to the browser, and Server-Sent Events resumes a dropped connection where it
-  left off, so the first results appear in \textbf{under a second} instead of after the whole run.
+\item I moved simulations \textbf{out of the HTTP request and into background workers}. A long run tied up the
+  API until it finished, so nothing could be shown while it computed. With workers, the API answers at once and
+  more workers can be added for more runs.
+\item I moved storage \textbf{from one JSON string in SQLite to Postgres, with one row per body per step}. Rows
+  can be read while a run is still being written, which is what live streaming and replay need, and
+  \textbf{Postgres} lets many workers write at once, while \textbf{SQLite} allows one writer at a time. The trade-off
+  is write cost: saving those rows is now \textbf{85\,\% of a run's time}, which is the first thing I would
+  optimise next.
+\item I used \textbf{Postgres as the job queue} instead of adding \textbf{Celery with Redis}, because keeping the
+  queue and the run data in one database means a job cannot be lost or run twice between two systems, and there
+  is one less service to operate. A dedicated broker would only pay off at a much higher job rate than this
+  project has.
+\item I chose \textbf{Server-Sent Events} over \textbf{WebSockets} and polling to send results to the browser.
+  Data only flows from the server to the browser, so a two-way connection adds complexity for no benefit, and
+  Server-Sent Events resumes a dropped connection where it left off. The first results now appear in
+  \textbf{under a second} instead of after the whole run.
 \end{itemize}
 
 \subsection{Playback, history and sweeps \areas{Frontend and Backend}}
 \begin{itemize}
-\item The fixed two-body form became a \textbf{builder for up to 32 bodies}, and the results page became a
+\item I replaced the fixed two-body form with a \textbf{builder for up to 32 bodies} and the results page with a
   \textbf{live playback page} where one clock drives every chart, because engineers need to control time and
-  follow every body rather than see only the final picture.
-\item Streamed data is kept \textbf{outside React's state}, because that lets reconnects and replays overlap
-  without duplicates and keeps playback smooth at about \textbf{57 frames per second} with 8 bodies.
+  follow every body, not just see the final picture.
+\item I kept streamed data \textbf{outside React's state} instead of adding a state-management library, because
+  data that arrives many times a second would otherwise re-render the page on every update and could duplicate
+  frames when a connection replays. This keeps playback at about \textbf{57 frames per second} with 8 bodies.
 \item I added \textbf{run history, side-by-side comparison and parameter sweeps}, because a single run is rarely
-  the answer. Engineers compare runs and study how sensitive a result is to its starting conditions, so the
-  comparison lines runs up by \textbf{simulation time} rather than by step, since runs take different step sizes.
+  the answer: engineers compare runs and test how sensitive a result is to its starting conditions. Runs can
+  take different step sizes, so the comparison lines them up by \textbf{simulation time} rather than by step.
 \end{itemize}
 
 \subsection{Simulation core \areas{Modeling and Simulation, Compiler and Runtime}}
 \begin{itemize}
 \item I \textbf{fixed the existing engine instead of rewriting it}, because Sedaro's design of state managers
-  and a query language is the core of the product. That is why I chose a \textbf{leapfrog integrator} over the
-  textbook alternative, which needs data the engine's design cannot provide.
-\item The physics now uses \textbf{mutual gravity, an adaptive time step and the new integrator}, which cut the energy error from
-  \textbf{8.7\,\% to 0.00087\,\%}, because live playback of wrong orbits would be worse than no playback. Runs
-  are also \textbf{deterministic}, which makes it safe to retry a run after a worker crashes.
-\item Performance work \textbf{followed the profiler rather than guesses}. A faster lookup in the data store and
-  plain arithmetic in place of \textbf{numpy} made long runs about \textbf{23 times faster}. Parsing all queries in one call to the \textbf{Rust} parser made
-  building a simulation \textbf{16 to 122 times faster} without the build changes that embedding it with
-  \textbf{PyO3} would have needed. I also dropped one planned optimisation because measuring it showed it made
-  runs \textbf{30 to 40\,\% slower}.
+  and a query language is the core of the product, and a rewrite would have thrown that away. This is why I chose
+  a \textbf{leapfrog integrator} over the textbook alternative, which needs data the engine's design cannot
+  provide.
+\item I made the physics correct with \textbf{mutual gravity, an adaptive time step and the new integrator},
+  because live playback of wrong orbits would be worse than no playback at all. The energy error fell from
+  \textbf{8.7\,\% to 0.00087\,\%}, and runs are now \textbf{deterministic}, which makes it safe to rerun a job
+  after a worker crashes.
+\item I let \textbf{the profiler decide what to optimise}, because guessing risks speeding up the wrong thing. A
+  faster lookup in the data store and plain arithmetic in place of \textbf{numpy} made long runs about
+  \textbf{23 times faster}, and sending all queries to the \textbf{Rust} parser in one call made building a
+  simulation \textbf{16 to 122 times faster}, without the build changes that embedding it with \textbf{PyO3}
+  would need. Measuring also stopped one planned optimisation that made runs \textbf{30 to 40\,\% slower}.
 \end{itemize}
 
 \subsection{Platform \areas{DevOps and Workflows}}
 \begin{itemize}
-\item \textbf{CI checks every push} with linting, tests, dependency audits and a Docker build, because much of
-  the code was written by Claude Code and every change needed an automatic check before it could merge.
-\item \textbf{Tracing with OpenTelemetry and Jaeger} follows one run from the request to the worker, and I used
-  it to make decisions. It showed new runs waiting on a polling worker, which led to a change that cut that wait
-  from \textbf{657\,ms to 7\,ms}, and it showed that writing frames, not simulating, is where the time goes.
-\item The containers are \textbf{production-ready and hardened}: no debug server, no root user and a read-only
-  filesystem, which shrank the images from about \textbf{2\,GB to under 320\,MB}.
-\item I chose \textbf{Docker Compose over Kubernetes} so that a reviewer can start everything with one command.
-  Four workers make a sweep \textbf{2 times faster} rather than 4, and the gap is the shared database writes
-  mentioned above.
+\item I added \textbf{CI on every push} with linting, tests, dependency audits and a Docker build, because much
+  of the code was written by Claude Code, and every change needed an automatic check before it could merge.
+\item I added \textbf{tracing with OpenTelemetry and Jaeger}, which follows one run from the request through the
+  worker, because performance claims need evidence. The traces showed new runs waiting on a polling worker,
+  which led to a fix that cut that wait from \textbf{657\,ms to 7\,ms}, and they showed that saving results, not
+  simulating, is where the time goes.
+\item I \textbf{hardened the containers}, with no debug server, no root user and a read-only filesystem, because a
+  debug server running as root is an easy way in for an attacker. The images also shrank from about
+  \textbf{2\,GB to under 320\,MB}, so they deploy faster.
+\item I chose \textbf{Docker Compose over Kubernetes}, because a reviewer can start everything with one command
+  and adding workers already scales the simulations. The trade-off is no redundancy for the API, and four workers
+  make a sweep only \textbf{2 times faster} rather than 4, because they share the database writes mentioned above.
 \end{itemize}
 
 \section{How I built it with Claude Code}
@@ -153,8 +160,8 @@ and the browser receives them live.}
 \item Two rules kept the work honest: every test had to be \textbf{shown to fail} when the behaviour it covers
   breaks, and every number needed the \textbf{command that produced it}. Re-measuring caught several of Claude
   Code's figures that did not hold up.
-\item I first tried running four sessions in parallel, but I could not follow how the pieces fit together, so I
-  switched to \textbf{one phase at a time}.
+\item I first ran four sessions in parallel, but could not follow how the pieces fit, so I switched to
+  \textbf{one phase at a time}.
 \item I had limited \textbf{Claude Pro} credits, so I worked in a single session \textbf{without subagents}.
   With more credits, I would use subagents for independent work, such as reviewing a pull request or researching
   a library, while one main session kept control of the plan.
