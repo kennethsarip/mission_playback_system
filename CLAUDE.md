@@ -1,8 +1,9 @@
 # CLAUDE.md — Sedaro Nano build guide
 
 The single source of truth for building this project: what we're building, how it fits together, the remaining
-milestone plan with live status, and the rules. `README.md` is the reviewer-facing summary. `BUILT_HISTORY.md` records
-each completed milestone. There are no other docs.
+milestone plan with live status, and the rules. `README.md` is the reviewer-facing summary (how to run, results, next
+steps). `writeup/writeup.tex` (built to `WRITEUP.pdf` at the root) is the submission write-up: the key changes, why, and
+how Claude Code was used. `BUILT_HISTORY.md` records each completed milestone. There are no other docs.
 
 **Every session:** read §1–§3 → find the current milestone in §10 (first one not ✅) → run the §6 checks before
 changing code → after each task, update its Status in §10 (and §11 / README when relevant) **in the same commit**.
@@ -141,6 +142,7 @@ scripts/bench_sweep.sh  M8.1: times one sweep with 1 vs N compose workers (media
 Makefile                lint / test / audit / check / fmt / up (§6)
 .github/                ci.yml (Rust, Python, web, audit, Docker jobs) · dependabot.yml
 BUILT_HISTORY.md        Merged milestones + dependency updates: decisions, findings, evidence (template inside)
+writeup/                The submission write-up's LaTeX source → WRITEUP.pdf at the root (`make writeup`); commit both
 files/perf/             Flamegraphs (.svg) + collapsed stacks (.folded) from `make profile`
 files/design/           Visual references for M9.1 (font/colour/layout target); not shipped in the UI
 ```
@@ -344,7 +346,7 @@ Append rows; never edit old ones. The rows below are the original code's baselin
   that area when reviewers would notice the change.
 - **When a milestone merges (every time, same PR):** add its entry to `BUILT_HISTORY.md` by following that file's
   "How to add an entry" section (template + rules). That moves its §10 section and §11 evidence rows out of this file.
-  Update the README's results and "What changed" sections. Only then merge.
+  Update the README's results, and the write-up if a key decision changed. Only then merge.
 - **Dependency PRs (Dependabot or manual):** merge only when **every** check is green, Docker build included. The
   Rust job uses the latest toolchain, so only the Docker build catches a too-old pinned image. Merge toolchain/image
   bumps first, then click "Update branch" on the others so CI re-runs on top of them. After merging, add a line to the
@@ -387,7 +389,9 @@ Append rows; never edit old ones. The rows below are the original code's baselin
 - DO NOT start the next milestone without the developer's go-ahead.
 - DO NOT finish a task without updating §10 Status, §11 Evidence and the README where relevant.
 - DO NOT merge a milestone without moving it to BUILT_HISTORY.md (§12).
-- DO NOT add markdown files. Docs live in this file, README and BUILT_HISTORY.md only.
+- DO NOT add markdown files. Docs live in this file, README, BUILT_HISTORY.md and the write-up only.
+- DO NOT repeat text between README and the write-up: README says how to run it and what it measured, the write-up
+  says why.
 - DO NOT rewrite the sim engine or replace the query language. Extend and fix them.
 - DO NOT store a run as one blob, load a whole run into API memory, or poll from the browser on a timer.
 - DO NOT add FastAPI, Celery/Redis, WebSockets, PyO3 or a frontend state library.
