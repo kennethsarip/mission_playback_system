@@ -152,6 +152,10 @@ Each subsection is updated as its milestone lands. [`BUILT_HISTORY.md`](BUILT_HI
 Every number links back to a command in [`BUILT_HISTORY.md`](BUILT_HISTORY.md) (completed milestones) or [`CLAUDE.md`](CLAUDE.md) §11 (original-code baseline).
 
 ## What I'd do with more time ⏳
+- **Continuous deployment.** CI tests and builds every push, but publishes nothing. Next: on merge to `main`, push the
+  images to GHCR tagged with the commit and deploy that exact tag to staging. Run migrations first, then
+  smoke-test it. Promote the same image digest to prod behind an approval, and roll back by redeploying the
+  previous tag. Migrations are additive only, so old code runs on the new schema.
 - **Faster frame writes.** Writing frames is now most of a run's time: 85 % of a 5,000-step run goes to inserting
   them (723 of 851 ms), against 14 % simulating. A quick prototype ruled out commit latency and found Postgres `COPY`
   only ~20 % faster, so the cost is mostly Python-side (building rows, JSON). Next step: profile the insert path,
