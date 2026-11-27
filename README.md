@@ -15,24 +15,66 @@ platform, where simulations of up to 32 bodies run as background jobs and stream
 ![The run page: a five-body inner solar system replaying on one clock](files/screenshots/run.png)
 
 ## Run it
-Requires Docker, with ports 3030 and 8000 free.
+### What you need
+- **Docker Desktop** (or Docker Engine with the Compose plugin), running. Python, Rust and Node are not needed on
+  your machine: everything is built inside the containers.
+- A few GB of free disk for the first build, and ideally 4 GB or more of memory for Docker.
+- Free ports **3030** (web app), **8000** (API) and **5432** (database). To use other ports, see
+  [If something goes wrong](#if-something-goes-wrong).
+
+### Start it
+1. Unzip the submission (or clone the repository) and open a terminal in the `sedaro-nano` folder.
+2. Create the settings file from the example:
+   ```sh
+   cp .env.example .env
+   ```
+3. Build and start everything (database, migrations, API, one worker and the web app):
+   ```sh
+   docker compose up --build -d --wait
+   ```
+   The first build takes several minutes, because it compiles the Rust query parser and the web app. The command
+   returns once every service is healthy. Later starts take seconds.
+4. Open **http://localhost:3030**.
+
+### Try it
+1. In the builder, pick a preset such as **Earth–Moon** (or add your own bodies) and press **Run simulation**.
+2. The run page opens straight away and draws the orbits as they are computed. Use **Pause**, drag the timeline,
+   change the speed, or tick **Follow live**.
+3. **Run history** in the sidebar lists every run. Tick two runs and press **Compare 2 runs** to play them on one
+   clock.
+4. Back in the builder, tick **Run as a sweep**, pick a body and a field to vary (in the Earth–Moon preset,
+   `Body2` and `velocity.y` is the Moon's starting speed), enter a start, stop and count, and run it. The sweep page
+   fills in as each run finishes.
+
+To fill every page with examples in one go, run `scripts/demo.sh` (needs `curl` and `python3`, which macOS and
+most Linux systems have). It starts one run per preset and a five-value sweep, and prints the links to open.
+
+### Stop it
 ```sh
-cp .env.example .env
-docker compose up --build        # web http://localhost:3030, API http://localhost:8000
+docker compose down        # stops everything; saved runs are kept for next time
+docker compose down -v     # stops everything and deletes the saved runs
 ```
-Open http://localhost:3030, pick a preset or build your own scenario, and press **Run simulation**. The run page
-draws the orbits as they are computed, and you can pause, scrub, change speed or follow the live edge. From there,
-the history page lists every run, any two runs can be compared on one clock, and the builder can launch a
-parameter sweep. `make demo` seeds three runs and a sweep so every page has something to show.
+
+### If something goes wrong
+- **A port is already in use.** Change it in `.env` and start again. `WEB_PORT` and `CORS_ORIGINS` must change
+  together, `API_PORT` and `VITE_API_URL` must change together (the API address is built into the web app, so
+  rebuild with `docker compose up --build -d --wait`), and `PG_PORT` can change on its own.
+- **The build is very slow or Docker stops responding.** Give Docker more memory or disk in Docker Desktop's
+  settings, or stop other running containers.
+- **The page loads but runs never start.** Check that every service is up with `docker compose ps`, and read the
+  logs with `docker compose logs app worker`.
+
+### Optional commands
+These use `make` (built into macOS and Linux). `make check` also needs uv, Node and Rust installed locally.
 
 | Command | What it does |
 |---|---|
-| `make dev` | The same stack with hot reload |
-| `make obs` | The stack plus Jaeger tracing at http://localhost:16686 |
-| `docker compose up --scale worker=3` | Runs more workers |
-| `scripts/bench_sweep.sh` | Times one 20-run sweep with 1 and 4 workers (stack must be up) |
+| `make obs` | The stack plus Jaeger tracing at http://localhost:16686, where each run is one timeline |
+| `docker compose up -d --scale worker=3` | Runs three workers instead of one |
+| `scripts/bench_sweep.sh` | Times one 20-run sweep with 1 and 4 workers (the stack must be up) |
+| `make dev` | The same stack with hot reload, for development |
 | `make check` | The lint, tests and audits that CI runs |
-| `make writeup` | Rebuilds the write-up PDF (needs [tectonic](https://tectonic-typesetting.github.io)) |
+| `make writeup` | Rebuilds `WRITEUP.pdf` (needs [tectonic](https://tectonic-typesetting.github.io)) |
 | `make dist` | Builds the submission zip from the committed files |
 
 | Builder with live preview | Sweep: one run per value |
