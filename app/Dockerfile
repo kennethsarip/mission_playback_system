@@ -7,7 +7,7 @@ WORKDIR /queries
 COPY queries .
 RUN cargo build --release --locked
 
-FROM python:3.12-slim AS runtime
+FROM python:3.15-slim AS runtime
 # No .pyc writes (the root filesystem is read-only in compose), unbuffered logs, quiet pip.
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
