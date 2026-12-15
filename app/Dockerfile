@@ -2,7 +2,7 @@
 # Multi-stage: the Rust parser compiles in a full toolchain image, and the runtime ships only
 # Python + the parser binary on a slim base, with no compilers, as a non-root user.
 
-FROM rust:1.99 AS parser
+FROM rust:1.100 AS parser
 WORKDIR /queries
 COPY queries .
 RUN cargo build --release --locked
