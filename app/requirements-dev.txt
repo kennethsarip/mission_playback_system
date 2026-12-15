@@ -2,18 +2,14 @@
 #    uv pip compile --universal --python-version 3.12 requirements-dev.in -c requirements.txt -o requirements-dev.txt
 boolean-py==5.0
     # via license-expression
-cachecontrol==0.15.0
-    # via pip-audit
+cachecontrol[filecache]==0.15.0
+    # via
+    #   cachecontrol
+    #   pip-audit
 certifi==2026.11.20
-    # via
-    #   -c requirements.txt
-    #   requests
+    # via requests
 charset-normalizer==3.5.3
-    # via
-    #   -c requirements.txt
-    #   requests
-colorama==0.4.6 ; sys_platform == 'win32'
-    # via pytest
+    # via requests
 cyclonedx-python-lib==11.12.0
     # via pip-audit
 defusedxml==0.7.1
@@ -21,9 +17,7 @@ defusedxml==0.7.1
 filelock==4.3.1
     # via cachecontrol
 idna==3.20
-    # via
-    #   -c requirements.txt
-    #   requests
+    # via requests
 iniconfig==2.3.1
     # via pytest
 license-expression==30.4.4
@@ -40,12 +34,9 @@ packageurl-python==0.17.6
     # via cyclonedx-python-lib
 packaging==26.4
     # via
-    #   -c requirements.txt
     #   pip-audit
     #   pip-requirements-parser
     #   pytest
-pip==26.3
-    # via pip-api
 pip-api==0.0.35
     # via pip-audit
 pip-audit==2.10.1
@@ -68,12 +59,11 @@ pytest==9.2.0
     # via -r requirements-dev.in
 requests==2.34.2
     # via
-    #   -c requirements.txt
     #   cachecontrol
     #   pip-audit
 rich==15.0.0
     # via pip-audit
-ruff==0.17.6
+ruff==0.17.7
     # via -r requirements-dev.in
 sortedcontainers==2.4.0
     # via cyclonedx-python-lib
@@ -81,11 +71,5 @@ tomli==2.5.0
     # via pip-audit
 tomli-w==1.2.0
     # via pip-audit
-typing-extensions==4.16.0 ; python_full_version < '3.13'
-    # via
-    #   -c requirements.txt
-    #   cyclonedx-python-lib
 urllib3==2.8.0
-    # via
-    #   -c requirements.txt
-    #   requests
+    # via requests
